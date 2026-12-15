@@ -658,14 +658,19 @@ function selMes(id, val) {
 function vImportar() {
   const I = S.imp || (S.imp = { modo: "fatura", cartaoId: "", mes: S.ym, conta: "", rows: null, arquivo: "" });
   if (!cardById(I.cartaoId)) I.cartaoId = cartoes()[0]?.id || "";
-  let h = `<div class="card" style="margin-top:16px"><div class="seg"><button class="${I.modo === "fatura" ? "on" : ""}" data-act="impModo" data-v="fatura">Fatura de cartão</button><button class="${I.modo === "extrato" ? "on" : ""}" data-act="impModo" data-v="extrato">Extrato de conta</button></div>`;
+  let h = `<div class="card" style="margin-top:16px"><div class="seg"><button class="${I.modo === "fatura" ? "on" : ""}" data-act="impModo" data-v="fatura">Fatura de cartão</button><button class="${I.modo === "extrato" ? "on" : ""}" data-act="impModo" data-v="extrato">Extrato de conta</button>${S.perfil === "nathalia" ? `<button class="${I.modo === "print" ? "on" : ""}" data-act="impModo" data-v="print">Print do escritório</button>` : ""}</div>`;
   if (I.modo === "fatura") {
     h += cartoes().length ? `<div class="f2"><div class="f"><label>Cartão</label><select id="impCartao">${cartoes().map(c => `<option value="${c.id}" ${c.id === I.cartaoId ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></div>
       <div class="f"><label>Mês de vencimento da fatura</label>${selMes("impMes", I.mes)}</div></div>` : `<p class="red">Cadastre um cartão antes, na aba Cartões.</p>`;
+  } else if (I.modo === "print") {
+    I.regra = I.regra || "60"; I.dataRec = I.dataRec || hoje();
+    h += `<div class="f2"><div class="f"><label>A primeira tabela do print é de</label><select id="impRegra">${[["60", "Dra. Nathalia (60% é seu)"], ["40", "Dra. Flávia (40% é seu)"], ["50", "Ambas (50% é seu)"]].map(([v, t]) => `<option value="${v}" ${I.regra === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div class="f"><label>Data do recebimento</label><input type="date" id="impData" value="${esc(I.dataRec)}"></div></div>
+      <p class="note">O sistema lê o relatório do escritório e lança só a sua parte: a coluna 60% nos seus processos, a coluna 40% nos da Dra. Flávia e metade do saldo líquido nos de Ambas. Se o print tiver o título de cada tabela, ele troca a regra sozinho.</p>`;
   } else {
     h += `<div class="f"><label>De qual conta é o extrato?</label><input id="impConta" placeholder="Ex.: Nubank conta, Sicredi conta" value="${esc(I.conta)}"></div>`;
   }
-  h += `<div class="f"><label>Arquivo (CSV, OFX ou PDF)</label><input type="file" id="impArq" accept=".csv,.ofx,.qfx,.txt,.pdf,text/csv,application/pdf"></div>
+  h += I.modo === "print" ? `<div class="f"><label>Print do relatório (imagem)</label><input type="file" id="impArq" accept="image/*"></div></div>` : `<div class="f"><label>Arquivo (CSV, OFX ou PDF)</label><input type="file" id="impArq" accept=".csv,.ofx,.qfx,.txt,.pdf,text/csv,application/pdf"></div>
     <p class="note">Dica: no app ou internet banking, procure "exportar", "baixar extrato" ou "enviar fatura por e-mail" e escolha CSV ou OFX. PDF também funciona, mas confira os valores com mais atenção.</p></div>`;
   if (I.rows) {
     const inc = I.rows.filter(r => r.inc);
@@ -938,8 +943,49 @@ function adivinharCat(desc, tipo) {
 function detectarParcela(desc) { const m = desc.match(/(?:parc(?:ela)?\.?\s*)?(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\s*$/i) || desc.match(/parc(?:ela)?\.?\s*(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})/i); if (!m) return null; const x = +m[1], y = +m[2]; if (y < 2 || y > 48 || x < 1 || x > y) return null; return { x, y, base: desc.replace(m[0], "").replace(/[-\s]+$/, "").trim() }; }
 const chaveImp = (origem, r) => [origem, r.data, Math.abs(r.valor).toFixed(2), norm(r.descricao).replace(/[^a-z0-9]/g, "").slice(0, 30)].join("|");
 
+let tessPromise = null;
+function carregarTesseract() {
+  if (!tessPromise) tessPromise = new Promise((ok, er) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"; s.onload = () => ok(window.Tesseract); s.onerror = er; document.head.appendChild(s); });
+  return tessPromise;
+}
+function lerRelatorioEscritorio(texto, regraInicial) {
+  let regra = regraInicial; const out = []; let mesRef = null;
+  const reMes = new RegExp("(" + MESES.map(norm).join("|") + ")\\s+(\\d{4})", "i");
+  for (const linha0 of texto.split(/\r?\n/)) {
+    const linha = linha0.trim(); if (!linha) continue; const n = norm(linha);
+    const vals = linha.match(/\d{1,3}(?:\.\d{3})*,\d{2}/g) || [];
+    if (vals.length < 3) {
+      if (/\bambas\b/.test(n)) regra = "50"; else if (/flavia/.test(n)) regra = "40"; else if (/nathalia/.test(n)) regra = "60";
+      const mm = n.match(reMes); if (mm) mesRef = mm[2] + "-" + pad(MESES.map(norm).indexOf(mm[1].toLowerCase()) + 1);
+      continue;
+    }
+    if (/^total\b/.test(n) || /cliente/.test(n)) continue;
+    const idx = linha.search(/R\s?\$\s?-?\d|\d{1,3}(?:\.\d{3})*,\d{2}/);
+    const nome = linha.slice(0, idx).replace(/[|]/g, "").trim() || "Cliente";
+    const v = vals.map(parseNum); const L = v.length;
+    const saldo = v[L - 3], p60 = v[L - 2], p40 = v[L - 1];
+    const valor = regra === "60" ? p60 : regra === "40" ? p40 : r2(saldo / 2);
+    const confere = Math.abs(p60 + p40 - saldo) <= 0.05;
+    out.push({ nome, regra, valor, confere });
+  }
+  return { linhas: out, mesRef };
+}
 async function processarArquivo(file) {
-  const I = S.imp; const nome = file.name.toLowerCase(); let rows = [];
+  const I = S.imp;
+  if (I.modo === "print") {
+    let texto;
+    try { toast("Lendo o print… pode levar alguns segundos"); const T = await carregarTesseract(); const r = await T.recognize(file, "por"); texto = r.data.text; }
+    catch (e) { toast("Não consegui ler a imagem: " + (e.message || e)); return; }
+    const { linhas, mesRef } = lerRelatorioEscritorio(texto, I.regra || "60");
+    if (!linhas.length) { toast("Não encontrei as linhas do relatório nesse print"); return; }
+    if (mesRef && keyOf(I.dataRec || hoje()) !== mesRef) { I.dataRec = mesRef === keyOf(hoje()) ? hoje() : mesRef + "-" + pad(Math.min(28, +hoje().slice(8, 10))); }
+    const chaves = new Set(kind("lanc").map(l => l.importKey).filter(Boolean));
+    const nomeRegra = { "60": "60%", "40": "40%, Dra. Flávia", "50": "50%, Ambas" };
+    I.rows = linhas.map(x => { const o = { data: I.dataRec, descricao: "Honorários: " + x.nome + " (" + nomeRegra[x.regra] + ")", valor: x.valor, tipo: "entrada", forma: "pix", categoria: "Honorários", pagador: "eu", inc: x.valor > 0, aviso: x.confere ? "" : "confira o valor: a leitura pode ter falhado" };
+      o.key = ["escritorio", keyOf(I.dataRec), norm(x.nome).replace(/[^a-z0-9]/g, ""), x.valor.toFixed(2)].join("|");
+      if (chaves.has(o.key)) { o.inc = false; o.aviso = "já lançado"; } return o; });
+    I.arquivo = file.name || "print"; I.regrasNovas = {}; render(); return;
+  } const nome = file.name.toLowerCase(); let rows = [];
   const ref = I.modo === "fatura" ? I.mes : keyOf(hoje());
   try {
     if (nome.endsWith(".pdf")) { toast("Lendo PDF…"); rows = await lerPDF(await file.arrayBuffer(), ref); }
@@ -1128,6 +1174,8 @@ document.addEventListener("change", e => {
   else if (t.id === "repAte") { S.rep.ate = t.value; S.rep.cat = null; render(); }
   else if (t.id === "impCartao") { S.imp.cartaoId = t.value; S.imp.rows = null; render(); }
   else if (t.id === "impMes") { S.imp.mes = t.value; S.imp.rows = null; render(); }
+  else if (t.id === "impRegra") { S.imp.regra = t.value; S.imp.rows = null; render(); }
+  else if (t.id === "impData") { S.imp.dataRec = t.value; if (S.imp.rows) { S.imp.rows.forEach(r => r.data = t.value); render(); } }
   else if (t.id === "impArq" && t.files[0]) processarArquivo(t.files[0]);
   else if (t.dataset.imp) {
     const r = S.imp.rows[+t.dataset.i];
