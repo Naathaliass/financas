@@ -39,6 +39,7 @@ input,select,textarea{font-size:16px}
 .hdr{display:flex;align-items:center;gap:12px;justify-content:space-between}
 .hdr .who{font-size:12px;color:var(--ink-faint);font-weight:600}
 .hdr h1{margin:2px 0 0;font-size:24px;font-weight:800;letter-spacing:-.01em}
+.avatar.eye{background:var(--surface);color:var(--ink-soft);border:1px solid var(--border)}
 .avatar{width:38px;height:38px;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;border:none;cursor:pointer}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border-strong);margin-top:14px;overflow-x:auto;scrollbar-width:none;position:sticky;top:0;background:var(--bg);z-index:5}
 .tabs::-webkit-scrollbar{display:none}
@@ -180,7 +181,8 @@ const db = getFirestore(fbApp);
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const brl = v => fmt.format(Math.round((+v || 0) * 100) / 100);
+const brlR = v => fmt.format(Math.round((+v || 0) * 100) / 100);
+const brl = v => S.oculto ? "R$ •••••" : brlR(v);
 const pad = n => String(n).padStart(2, "0");
 const hoje = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
 const keyOf = s => String(s || "").slice(0, 7);
@@ -240,8 +242,9 @@ const KW = [
 const S = {
   user: null, perfil: null, cfg: null, items: [], shared: [], loaded: { cfg: false, items: false, shared: false },
   tab: "inicio", ym: null, busca: "", filtroTipo: "todos", cartaoSel: null,
-  rep: null, imp: null, unsub: []
+  rep: null, imp: null, unsub: [], oculto: false
 };
+try { S.oculto = localStorage.getItem("fin-oculto") === "1"; } catch (e) {}
 function mesAtual() { const k = keyOf(hoje()); return k < INICIO ? INICIO : k; }
 S.ym = mesAtual();
 
@@ -437,6 +440,8 @@ onAuthStateChanged(auth, async user => {
 function aplicarCor() { const c = S.cfg?.cor || "#7F563A"; document.documentElement.style.setProperty("--brand", c); document.querySelector('meta[name="theme-color"]').content = c; }
 
 /* ================= RENDER ================= */
+const OLHO = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const OLHO_FECHADO = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M2 2l20 20"/></svg>`;
 const TABS = [["inicio", "Início"], ["lanc", "Lançamentos"], ["cartoes", "Cartões"], ["fixas", "Contas fixas"], ["metas", "Metas"], ["relat", "Relatórios"], ["importar", "Importar"], ["ajustes", "Ajustes"]];
 function render() {
   if (!S.user || !S.loaded.cfg || !S.loaded.items || !S.loaded.shared) return;
@@ -444,7 +449,7 @@ function render() {
   recalc();
   const nome = NOME_PERFIL[S.perfil];
   let h = `<div class="hdr"><div><div class="who">Olá, ${esc(nome)}</div><h1>Minhas Finanças</h1></div>
-    <button class="avatar" data-act="tab" data-v="ajustes" aria-label="Ajustes">${esc(nome[0])}</button></div>
+    <div style="display:flex;gap:8px"><button class="avatar eye" data-act="olho" aria-label="${S.oculto ? "Mostrar valores" : "Ocultar valores"}" title="${S.oculto ? "Mostrar valores" : "Ocultar valores"}">${S.oculto ? OLHO_FECHADO : OLHO}</button><button class="avatar" data-act="tab" data-v="ajustes" aria-label="Ajustes">${esc(nome[0])}</button></div></div>
     <div class="quick"><input id="frase" placeholder="Fale ou escreva: gasolina 50 no Sicredi hoje" autocomplete="off" enterkeyhint="go">
     ${voz ? `<button class="btn g" data-act="mic" aria-label="Falar">🎤</button>` : ""}<button class="btn p" data-act="frase">Lançar</button></div>
     <nav class="tabs">${TABS.map(([k, t]) => `<button class="tab ${S.tab === k ? "on" : ""}" data-act="tab" data-v="${k}">${t}</button>`).join("")}</nav>`;
@@ -835,11 +840,11 @@ function rpPdf() {
   const r = S._rp;
   $("#print").innerHTML = `<h2>Gastos de ${esc(r.nome)}</h2><p>${esc(r.per)} · Cartões de ${esc(NOME_PERFIL[S.perfil])}</p>
     <table><thead><tr><th>Data</th><th>Descrição</th><th>Cartão</th><th>Fatura</th><th>Parcela</th><th class="n">Valor</th></tr></thead><tbody>
-    ${r.linhas.map(l => `<tr><td>${l.data}</td><td>${esc(l.desc)}</td><td>${esc(l.cartao)}</td><td>${l.fat}</td><td>${l.parc}</td><td class="n">${brl(l.v)}</td></tr>`).join("")}</tbody>
-    <tfoot><tr><th colspan="5">Total</th><th class="n">${brl(r.tot)}</th></tr></tfoot></table>`;
+    ${r.linhas.map(l => `<tr><td>${l.data}</td><td>${esc(l.desc)}</td><td>${esc(l.cartao)}</td><td>${l.fat}</td><td>${l.parc}</td><td class="n">${brlR(l.v)}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><th colspan="5">Total</th><th class="n">${brlR(r.tot)}</th></tr></tfoot></table>`;
   window.print();
 }
-function rpTexto() { const r = S._rp; return `Gastos de ${r.nome} (${r.per})\n` + r.linhas.map(l => `${l.data} ${l.desc}${l.parc ? " (" + l.parc + ")" : ""}: ${brl(l.v)}`).join("\n") + `\nTotal: ${brl(r.tot)}`; }
+function rpTexto() { const r = S._rp; return `Gastos de ${r.nome} (${r.per})\n` + r.linhas.map(l => `${l.data} ${l.desc}${l.parc ? " (" + l.parc + ")" : ""}: ${brlR(l.v)}`).join("\n") + `\nTotal: ${brlR(r.tot)}`; }
 function baixar(nome, conteudo, tipo) { const b = new Blob([conteudo], { type: tipo }); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = nome; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
 const csvCel = v => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 const numBR = v => (Math.round(v * 100) / 100).toFixed(2).replace(".", ",");
@@ -1056,6 +1061,7 @@ document.addEventListener("click", async e => {
   try {
     switch (a) {
       case "login": login(); break;
+      case "olho": S.oculto = !S.oculto; try { localStorage.setItem("fin-oculto", S.oculto ? "1" : "0"); } catch (er) {} render(); break;
       case "sair": await signOut(auth); break;
       case "tab": S.tab = v; window.scrollTo(0, 0); render(); break;
       case "mes": S.ym = addM(S.ym, +v); if (S.ym < INICIO) S.ym = INICIO; render(); break;
