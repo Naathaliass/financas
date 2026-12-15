@@ -273,7 +273,15 @@ function allLancs() {
   const out = kind("lanc").slice();
   for (const s of S.shared) {
     if (!s.descricao || String(s.id).startsWith("acerto_")) continue;
-    if (S.perfil === "nathalia") {
+    if (S.perfil === "nathalia" && s.owner === "nathalia") {
+      const card = cartoes().find(c => c.vinculado);
+      out.push({ id: "sh_" + s.id, sid: s.id, shared: true, tipo: "despesa", descricao: s.descricao, categoria: s.categoria, valorParcela: s.valorParcela, parcelas: s.parcelas, data: s.data,
+        forma: card ? "cartao" : "outro", cartaoId: card ? card.id : "", mesRef: s.mesRef, pagador: s.quem || "eu", apelido: s.apelido || "", obs: s.obs || "", origem: s.origem || "manual", importKey: s.importKey || "" });
+    } else if (S.perfil === "roseli" && s.owner === "nathalia") {
+      const card = cartoes().find(c => c.usadoNat) || cartoes()[0];
+      out.push({ id: "sh_" + s.id, sid: s.id, shared: true, ro: true, roNat: true, tipo: "despesa", descricao: s.descricao, categoria: s.categoria, valorParcela: s.valorParcela, parcelas: s.parcelas, data: s.data,
+        forma: card ? "cartao" : "outro", cartaoId: card ? card.id : "", mesRef: s.mesRef, pagador: LINK, apelido: s.apelido || "", obs: s.obs || "" });
+    } else if (S.perfil === "nathalia") {
       const card = cartoes().find(c => c.vinculado);
       out.push({ id: "sh_" + s.id, sid: s.id, shared: true, ro: true, tipo: "despesa",
         descricao: s.descricao + (s.tipoShared === "casa" ? " (sua parte " + s.pct + "%)" : ""),
@@ -312,7 +320,7 @@ function fatura(card, K) {
   const fx = fixasMes(K).filter(x => x.f.forma === "cartao" && x.f.cartaoId === card.id);
   const det = sum(occ, o => o.valor) + sum(fx, x => x.valor);
   const meuDet = sum(occ, minhaParte) + sum(fx, x => x.valor);
-  const man = card.vinculado ? null : totalManual(card, K);
+  const man = totalManual(card, K);
   if (man != null) { const outros = det - meuDet; const semDet = Math.max(0, r2(man - det)); return { occ, fx, total: man, meu: Math.max(0, man - outros), outros, manual: man, det, semDet }; }
   return { occ, fx, total: det, meu: meuDet, outros: det - meuDet, det, semDet: 0 };
 }
@@ -360,6 +368,15 @@ async function delShared(id) { registrar({ c: "shared", id, prev: limpo(S.shared
 
 // salva um lançamento decidindo se vai para a área privada ou compartilhada
 async function salvarLanc(l, prev) {
+  const cardL = l.forma === "cartao" ? cardById(l.cartaoId) : null;
+  if (S.perfil === "nathalia" && l.tipo === "despesa" && cardL && cardL.vinculado) {
+    const sid = prev && prev.shared ? prev.sid : uid();
+    await saveShared(sid, { owner: "nathalia", tipoShared: "compra", pct: 100, quem: l.pagador || "eu",
+      descricao: l.descricao, categoria: l.categoria, valorParcela: +l.valorParcela, parcelas: +l.parcelas || 0, data: l.data,
+      forma: "cartao", cartaoId: "", mesRef: l.mesRef || venceKey(cardL, l.data), apelido: l.apelido || "", obs: l.obs || "", origem: l.origem || "manual", importKey: l.importKey || "" });
+    if (prev && !prev.shared) await delItem(prev.id);
+    return;
+  }
   const vaiCompart = S.perfil === "roseli" && l.tipo === "despesa" && (l.pagador === LINK || (+l.parteLink > 0));
   if (vaiCompart) {
     const sid = prev && prev.shared ? prev.sid : uid();
@@ -482,7 +499,7 @@ function vInicio() {
   // contas do mês
   const contas = [];
   for (const x of fixasMes(K)) if (x.f.forma !== "cartao") contas.push({ tipo: "fixa", id: x.f.id, nome: x.f.descricao, dia: x.dia, valor: x.valor, pago: x.pago, auto: x.auto, info: formaNome(x.f.forma) });
-  for (const c of cartoes()) { const f = fatura(c, K); if (f.total > 0.004) contas.push({ tipo: "fatura", id: c.id, nome: "Fatura " + c.nome, dia: +c.vence, valor: c.vinculado ? f.meu : f.total, pago: faturaPaga(c, K), info: c.vinculado ? "acerto com a Roseli" : (f.outros > 0.004 ? "sua parte " + brl(f.meu) : "cartão") }); }
+  for (const c of cartoes()) { const f = fatura(c, K); if (f.total > 0.004) contas.push({ tipo: "fatura", id: c.id, nome: "Fatura " + c.nome, dia: +c.vence, valor: f.total, pago: faturaPaga(c, K), info: c.vinculado ? "acerto com a Roseli" : (f.outros > 0.004 ? "sua parte " + brl(f.meu) : "cartão") }); }
   contas.sort((a, b) => a.dia - b.dia);
   const aPagar = sum(contas.filter(c => !c.pago), c => c.valor);
   if (controlaRec()) {
@@ -574,7 +591,7 @@ function vSaidas() {
   const fx = fixasMes(K).filter(x => !b || norm(x.f.descricao + " " + x.f.categoria).includes(b));
   const fats = cartoes().map(c => ({ c, f: fatura(c, K), pago: faturaPaga(c, K) })).filter(x => x.f.total > 0.004 && (!b || norm(x.c.nome).includes(b) || x.f.occ.some(o => norm(o.l.descricao + " " + (o.l.apelido || "")).includes(b))));
   let occ = filtraBusca(OCC.filter(o => o.key === K && o.l.tipo === "despesa" && o.l.forma !== "cartao")).sort((a, b) => (b.l.data || "").localeCompare(a.l.data || ""));
-  const totFx = sum(fx.filter(x => x.f.forma !== "cartao"), x => x.valor), totFat = sum(fats, x => x.c.vinculado ? x.f.meu : x.f.total), totOut = sum(occ.filter(o => !EXCL.has(o.l.categoria)), minhaParte);
+  const totFx = sum(fx.filter(x => x.f.forma !== "cartao"), x => x.valor), totFat = sum(fats, x => x.f.total), totOut = sum(occ.filter(o => !EXCL.has(o.l.categoria)), minhaParte);
   let h = barraLista();
   h += `<div class="stats">${stat("Total que sai", brl(totFx + totFat + totOut), mLabel(K), "red")}${stat("Contas fixas", brl(totFx), fx.filter(x => x.f.forma !== "cartao").length + " conta(s)")}${stat("Faturas", brl(totFat), fats.length + " cartão(ões)")}${stat("Outros gastos", brl(totOut), occ.length + " lançamento(s)")}</div>`;
   h += `<div class="sec">Contas fixas <span><button class="btn g s" data-act="tab" data-v="fixas">Gerenciar</button></span></div>`;
@@ -582,7 +599,7 @@ function vSaidas() {
       <div class="main click" data-act="editFixa" data-v="${x.f.id}" style="cursor:pointer"><div class="t">${esc(x.f.descricao)}</div><div class="m">dia ${x.dia} · ${formaNome(x.f.forma)}${x.f.forma === "cartao" ? " (já está na fatura " + esc(cardById(x.f.cartaoId)?.nome || "") + ")" : ""} · ${esc(x.f.categoria)}${x.auto ? " · pago automático" : ""}</div></div><div class="v">${brl(x.valor)}</div></div>`).join("")}</div>` : vazio("Nenhuma conta fixa neste mês");
   h += `<div class="sec">Faturas de cartão <span>valor no mês do vencimento</span></div>`;
   h += fats.length ? `<div class="list">${fats.map(x => `<div class="row"><button class="chk ${x.pago ? "on" : ""}" data-act="pagaFat" data-v="${x.c.id}" aria-label="Marcar fatura como paga">${x.pago ? "✓" : ""}</button>
-      <div class="main click" data-act="abrirFatura" data-v="${x.c.id}" style="cursor:pointer"><div class="t">Fatura ${esc(x.c.nome)}</div><div class="m">vence dia ${x.c.vence}${x.c.vinculado ? " · acerto com a Roseli" : x.f.outros > 0.004 ? " · total " + brl(x.f.total) + ", sua parte " + brl(x.f.meu) : ""} · ver compras ›</div></div><div class="v">${brl(x.c.vinculado ? x.f.meu : x.f.total)}</div></div>`).join("")}</div>` : vazio("Nenhuma fatura com compras neste mês");
+      <div class="main click" data-act="abrirFatura" data-v="${x.c.id}" style="cursor:pointer"><div class="t">Fatura ${esc(x.c.nome)}</div><div class="m">vence dia ${x.c.vence}${x.c.vinculado ? " · acerto com a Roseli" : x.f.outros > 0.004 ? " · total " + brl(x.f.total) + ", sua parte " + brl(x.f.meu) : ""} · ver compras ›</div></div><div class="v">${brl(x.f.total)}</div></div>`).join("")}</div>` : vazio("Nenhuma fatura com compras neste mês");
   h += `<div class="sec">Outros gastos <span>Pix, débito, boleto e dinheiro</span></div>`;
   h += `<div class="bar" style="margin-top:0"><button class="btn p" data-act="novoLanc" data-tipo="despesa">+ Novo gasto</button></div>`;
   h += barraSel(occ);
@@ -599,7 +616,7 @@ function linhaOcc(o, sel) {
     <div class="m">${l.apelido ? esc(l.descricao) + " · " : ""}${dBR(l.data)} · ${esc(l.categoria)} · ${formaNome(l.forma)}${parc}${rc ? "" : " · a receber"}</div></div>${!rc && hoje() > l.data ? `<span class="pill late">atrasado</span>` : ""}<div class="v green">+${brl(o.valor)}</div></div>`; }
   const ck = sel ? (l.ro ? `<span class="chk" style="opacity:.25"></span>` : `<span class="chk ${S.sel.has(l.id) ? "on" : ""}">${S.sel.has(l.id) ? "✓" : ""}</span>`) : "";
   return `<div class="row click" data-act="${sel ? "selLanc" : "editLanc"}" data-v="${esc(l.id)}">${ck}<div class="main"><div class="t">${esc(l.apelido || l.descricao)}</div>
-    <div class="m">${l.apelido ? esc(l.descricao) + " · " : ""}${dBR(l.data)} · ${esc(l.categoria)} · ${l.forma === "cartao" ? esc(card ? card.nome : "cartão") : formaNome(l.forma)}${parc}${l.ro ? " · lançado pela Roseli" : ""}</div></div>${quem}<div class="v ${sinal}">${l.tipo === "entrada" ? "+" : ""}${brl(o.valor)}</div></div>`;
+    <div class="m">${l.apelido ? esc(l.descricao) + " · " : ""}${dBR(l.data)} · ${esc(l.categoria)} · ${l.forma === "cartao" ? esc(card ? card.nome : "cartão") : formaNome(l.forma)}${parc}${l.roNat ? " · lançado pela Nathalia" : l.ro ? " · lançado pela Roseli" : ""}</div></div>${quem}<div class="v ${sinal}">${l.tipo === "entrada" ? "+" : ""}${brl(o.valor)}</div></div>`;
 }
 
 /* ---------- Cartões ---------- */
@@ -609,17 +626,17 @@ function vCartoes() {
   if (!cs.length) return h + vazio("Nenhum cartão cadastrado", "Cadastre seus cartões com o dia de fechamento e de vencimento.");
   if (!S.cartaoSel || !cardById(S.cartaoSel)) S.cartaoSel = cs[0].id;
   h += `<div class="cardfat">${cs.map(c => { const f = fatura(c, K); const pg = faturaPaga(c, K);
-    return `<button class="cf ${S.cartaoSel === c.id ? "on" : ""}" data-act="selCartao" data-v="${c.id}"><div class="n">${esc(c.nome)}</div><div class="x">${brl(c.vinculado ? f.meu : f.total)}</div>
+    return `<button class="cf ${S.cartaoSel === c.id ? "on" : ""}" data-act="selCartao" data-v="${c.id}"><div class="n">${esc(c.nome)}</div><div class="x">${brl(f.total)}</div>
       <div class="sub">vence dia ${c.vence} · ${f.total > 0 ? (pg ? "paga" : "em aberto") : "sem compras"}</div></button>`; }).join("")}</div>`;
   const c = cardById(S.cartaoSel); const f = fatura(c, K);
   const melhor = (+c.fecha % 31) + 1;
   h += `<div class="sec">${esc(c.nome)} · fatura de ${mLabel(K)} <span><button class="btn g s" data-act="editCartao" data-v="${c.id}">Editar cartão</button></span></div>`;
-  h += `<div class="stats">${stat("Total da fatura", brl(f.total), "fecha dia " + c.fecha + " · vence dia " + c.vence)}${stat(c.vinculado ? "Você paga à Roseli" : "Sua parte", brl(f.meu), "", "brand")}
+  h += `<div class="stats">${stat("Total da fatura", brl(f.total), "fecha dia " + c.fecha + " · vence dia " + c.vence)}${stat(c.vinculado ? "Você paga à Roseli" : "Sua parte", brl(c.vinculado ? f.total : f.meu), "", "brand")}
     ${stat("De outras pessoas", brl(f.outros), "", "amber")}${stat("Melhor dia de compra", "dia " + melhor, "compras a partir desse dia caem na fatura seguinte")}</div>`;
-  if (!c.vinculado) h += f.manual != null
+  h += f.manual != null
     ? `<p class="note" style="margin-top:10px">Total informado por você: <b>${brl(f.manual)}</b>.${f.det > 0.004 ? " Compras lançadas: " + brl(f.det) + "." : ""}${f.semDet > 0.004 ? " " + brl(f.semDet) + " entram nos relatórios como Fatura sem detalhe." : ""} <button class="btn g s" data-act="faturaManual" data-v="${c.id}">Alterar</button></p>`
     : `<p class="note" style="margin-top:10px">Não quer lançar as compras? <button class="btn g s" data-act="faturaManual" data-v="${c.id}">Informar só o valor total</button></p>`;
-  if (c.vinculado) h += `<p class="note" style="margin-top:10px">As compras deste cartão marcadas com o seu nome e a sua parte das contas da casa vêm direto do sistema da Roseli.</p>`;
+  if (c.vinculado) h += `<p class="note" style="margin-top:10px">As compras que a Roseli lança com o seu nome e a sua parte das contas da casa vêm do sistema dela. As compras que você lançar aqui aparecem também para ela.</p>`;
   const pg = faturaPaga(c, K);
   h += `<div class="bar"><button class="btn ${pg ? "g" : "p"}" data-act="pagaFat" data-v="${c.id}">${pg ? "✓ Fatura paga (desfazer)" : "Marcar fatura como paga"}</button>
     <button class="btn g" data-act="novoLanc" data-card="${c.id}">+ Compra neste cartão</button></div>`;
@@ -772,7 +789,7 @@ function modalLanc(l, opts = {}) {
   const novo = !l; l = l || { tipo: opts.tipo || "despesa", descricao: "", valorParcela: "", parcelas: 1, data: hoje(), categoria: "", forma: opts.card ? "cartao" : "pix", cartaoId: opts.card || cartoes()[0]?.id || "", pagador: "eu", obs: "" };
   if (l.ro) {
     abrir(`<h2>${esc(l.descricao)}</h2><p>${brl(l.valorParcela)}${l.parcelas > 1 ? " por parcela, em " + l.parcelas + " vezes" : ""} · ${esc(l.categoria)} · ${dBR(l.data)}</p>
-      <p class="note">Este lançamento foi feito pela Roseli no sistema dela. Para mudar, peça para ela editar lá.</p><div class="acts"><button class="btn p" data-act="fechar">Ok</button></div>`);
+      <p class="note">${l.roNat ? "Este lançamento foi feito pela Nathalia no sistema dela. Para mudar, peça para ela editar lá." : "Este lançamento foi feito pela Roseli no sistema dela. Para mudar, peça para ela editar lá."}</p><div class="acts"><button class="btn p" data-act="fechar">Ok</button></div>`);
     return;
   }
   const parcelado = +l.parcelas !== 1;
@@ -819,6 +836,11 @@ function modalLanc(l, opts = {}) {
     if (F.recebi && tipo === "entrada" && n <= 1) { const rc = { ...(l.recebidos || {}) }; delete rc[keyOf(l.data || "")]; if (F.recebi.value === "s") rc[keyOf(obj.data)] = true; obj.recebidos = rc; }
     if (F.dividir && obj.pagador === "eu" && F.dividir.value === "s") obj.parteLink = Math.min(100, Math.max(1, parseInt(F.pct.value) || 50));
     if (obj.forma === "cartao" && !obj.cartaoId) { toast("Cadastre um cartão primeiro"); return; }
+    if (novo && S.perfil === "nathalia" && obj.tipo === "despesa" && cardById(obj.cartaoId)?.vinculado && !F.dataset.dupOk) {
+      const tot = obj.valorParcela * Math.max(1, obj.parcelas || 1);
+      const d = allLancs().find(x => x.ro && x.cartaoId === obj.cartaoId && x.data && Math.abs((new Date(x.data + "T12:00:00") - new Date(obj.data + "T12:00:00")) / 86400000) <= 3 && (Math.abs(x.valorParcela - obj.valorParcela) < 0.01 || Math.abs(x.valorParcela * Math.max(1, +x.parcelas || 1) - tot) < 0.01));
+      if (d) { F.dataset.dupOk = 1; const bt = F.querySelector("button.btn.p"); bt.textContent = "Salvar mesmo assim"; toast("A Roseli já lançou uma compra parecida: " + d.descricao + ", " + dBR(d.data).slice(0, 5) + ", " + brl(d.valorParcela)); return; }
+    }
     try { await salvarLanc(obj, novo ? null : l); fechar(); toast("Salvo"); } catch (err) { toast("Erro ao salvar: " + (err.code || err.message)); }
   };
 }
@@ -835,11 +857,11 @@ function modalCartao(c) {
   abrir(`<h2>${novo ? "Novo cartão" : "Editar cartão"}</h2><form id="fCard">
     <div class="f"><label>Nome do cartão</label><input name="nome" required value="${esc(c.nome)}" placeholder="Ex.: Nubank"></div>
     <div class="f2"><div class="f"><label>Dia do fechamento</label><input name="fecha" inputmode="numeric" required value="${esc(c.fecha)}"></div><div class="f"><label>Dia do vencimento</label><input name="vence" inputmode="numeric" required value="${esc(c.vence)}"></div></div>
-    ${S.perfil === "nathalia" ? `<div class="f"><label>Este é o cartão da Roseli?</label><select name="vinculado"><option value="n">Não</option><option value="s" ${c.vinculado ? "selected" : ""}>Sim: as compras vêm do sistema dela</option></select></div>` : ""}
+    ${S.perfil === "nathalia" ? `<div class="f"><label>Este é o cartão da Roseli?</label><select name="vinculado"><option value="n">Não</option><option value="s" ${c.vinculado ? "selected" : ""}>Sim: as compras vêm do sistema dela</option></select></div>` : `<div class="f"><label>A Nathalia usa este cartão?</label><select name="usadoNat"><option value="n">Não</option><option value="s" ${c.usadoNat ? "selected" : ""}>Sim: as compras que ela lançar aparecem aqui</option></select></div>`}
     <div class="acts">${!novo ? `<button type="button" class="btn d left" data-act="delCartao" data-v="${c.id}">Excluir</button>` : ""}<button type="button" class="btn g" data-act="fechar">Cancelar</button><button class="btn p">Salvar</button></div></form>`);
   $("#fCard").onsubmit = async e => { e.preventDefault(); const F = e.target;
     const fe = parseInt(F.fecha.value), ve = parseInt(F.vence.value); if (!(fe >= 1 && fe <= 31 && ve >= 1 && ve <= 31)) { toast("Dias entre 1 e 31"); return; }
-    await saveItem({ ...(novo ? {} : { id: c.id }), kind: "cartao", nome: F.nome.value.trim(), fecha: fe, vence: ve, vinculado: F.vinculado ? F.vinculado.value === "s" : false }); fechar(); toast("Cartão salvo"); };
+    await saveItem({ ...(novo ? {} : { id: c.id }), kind: "cartao", nome: F.nome.value.trim(), fecha: fe, vence: ve, vinculado: F.vinculado ? F.vinculado.value === "s" : false, usadoNat: F.usadoNat ? F.usadoNat.value === "s" : false }); fechar(); toast("Cartão salvo"); };
 }
 function modalFixa(f) {
   const novo = !f; f = f || { descricao: "", valor: "", dia: "", categoria: "Outros gastos", forma: "pix", cartaoId: "", inicio: S.ym, ativo: true, pagos: {} };
