@@ -278,11 +278,11 @@ function allLancs() {
       out.push({ id: "sh_" + s.id, sid: s.id, shared: true, ro: true, tipo: "despesa",
         descricao: s.descricao + (s.tipoShared === "casa" ? " (sua parte " + s.pct + "%)" : ""),
         categoria: s.categoria, valorParcela: r2(s.valorParcela * s.pct / 100), parcelas: s.parcelas, data: s.data,
-        forma: card ? "cartao" : "outro", cartaoId: card ? card.id : "", mesRef: s.mesRef, pagador: "eu", obs: s.obs });
+        forma: card ? "cartao" : "outro", cartaoId: card ? card.id : "", mesRef: s.mesRef, pagador: "eu", apelido: s.apelido || "", obs: s.obs });
     } else {
       out.push({ id: "sh_" + s.id, sid: s.id, shared: true, tipo: "despesa", descricao: s.descricao, categoria: s.categoria,
         valorParcela: s.valorParcela, parcelas: s.parcelas, data: s.data, forma: s.forma, cartaoId: s.cartaoId, mesRef: s.mesRef,
-        pagador: s.tipoShared === "compra" ? LINK : "eu", parteLink: s.tipoShared === "casa" ? s.pct : 0, tipoShared: s.tipoShared, obs: s.obs });
+        pagador: s.tipoShared === "compra" ? LINK : "eu", parteLink: s.tipoShared === "casa" ? s.pct : 0, tipoShared: s.tipoShared, apelido: s.apelido || "", obs: s.obs });
     }
   }
   return out;
@@ -360,11 +360,11 @@ async function salvarLanc(l, prev) {
     const mesRef = l.mesRef || (l.forma === "cartao" ? venceKey(card, l.data) : keyOf(l.data));
     await saveShared(sid, { owner: "roseli", tipoShared: l.pagador === LINK ? "compra" : "casa", pct: l.pagador === LINK ? 100 : +l.parteLink,
       descricao: l.descricao, categoria: l.categoria, valorParcela: +l.valorParcela, parcelas: +l.parcelas || 0, data: l.data,
-      forma: l.forma, cartaoId: l.cartaoId || "", mesRef, obs: l.obs || "", importKey: l.importKey || "" });
+      forma: l.forma, cartaoId: l.cartaoId || "", mesRef, apelido: l.apelido || "", obs: l.obs || "", importKey: l.importKey || "" });
     if (prev && !prev.shared) await delItem(prev.id);
   } else {
     const obj = { kind: "lanc", tipo: l.tipo, descricao: l.descricao, categoria: l.categoria, valorParcela: +l.valorParcela, parcelas: +l.parcelas || 0,
-      data: l.data, forma: l.forma, cartaoId: l.forma === "cartao" ? l.cartaoId : "", pagador: l.pagador || "eu", obs: l.obs || "", origem: l.origem || "manual", importKey: l.importKey || "" };
+      data: l.data, forma: l.forma, cartaoId: l.forma === "cartao" ? l.cartaoId : "", pagador: l.pagador || "eu", apelido: l.apelido || "", obs: l.obs || "", origem: l.origem || "manual", importKey: l.importKey || "" };
     if (l.mesRef) obj.mesRef = l.mesRef;
     if (l.importId) { obj.importId = l.importId; obj.importNome = l.importNome || ""; }
     if (prev && !prev.shared) obj.id = prev.id;
@@ -535,7 +535,7 @@ function vLanc() {
     <button class="btn ${S.sel ? "p" : "g"}" data-act="selModo">${S.sel ? "Cancelar seleção" : "Selecionar"}</button></div>`;
   let occ = OCC.filter(o => o.key === K);
   const b = norm(S.busca);
-  if (b) occ = occ.filter(o => norm(o.l.descricao + " " + o.l.categoria + " " + o.l.pagador).includes(b));
+  if (b) occ = occ.filter(o => norm(o.l.descricao + " " + (o.l.apelido || "") + " " + o.l.categoria + " " + o.l.pagador).includes(b));
   if (S.filtroTipo === "despesa" || S.filtroTipo === "entrada") occ = occ.filter(o => o.l.tipo === S.filtroTipo);
   if (S.filtroTipo === "cartao") occ = occ.filter(o => o.l.forma === "cartao");
   if (S.filtroTipo === "outros") occ = occ.filter(o => o.l.pagador !== "eu" || o.l.parteLink);
@@ -555,8 +555,8 @@ function linhaOcc(o, sel) {
   const quem = l.pagador !== "eu" ? `<span class="pill b">${esc(l.pagador)}</span>` : l.parteLink ? `<span class="pill b">dividida ${l.parteLink}%</span>` : "";
   const sinal = l.tipo === "entrada" ? "green" : "";
   const ck = sel ? (l.ro ? `<span class="chk" style="opacity:.25"></span>` : `<span class="chk ${S.sel.has(l.id) ? "on" : ""}">${S.sel.has(l.id) ? "✓" : ""}</span>`) : "";
-  return `<div class="row click" data-act="${sel ? "selLanc" : "editLanc"}" data-v="${esc(l.id)}">${ck}<div class="main"><div class="t">${esc(l.descricao)}</div>
-    <div class="m">${dBR(l.data)} · ${esc(l.categoria)} · ${l.forma === "cartao" ? esc(card ? card.nome : "cartão") : formaNome(l.forma)}${parc}${l.ro ? " · lançado pela Roseli" : ""}</div></div>${quem}<div class="v ${sinal}">${l.tipo === "entrada" ? "+" : ""}${brl(o.valor)}</div></div>`;
+  return `<div class="row click" data-act="${sel ? "selLanc" : "editLanc"}" data-v="${esc(l.id)}">${ck}<div class="main"><div class="t">${esc(l.apelido || l.descricao)}</div>
+    <div class="m">${l.apelido ? esc(l.descricao) + " · " : ""}${dBR(l.data)} · ${esc(l.categoria)} · ${l.forma === "cartao" ? esc(card ? card.nome : "cartão") : formaNome(l.forma)}${parc}${l.ro ? " · lançado pela Roseli" : ""}</div></div>${quem}<div class="v ${sinal}">${l.tipo === "entrada" ? "+" : ""}${brl(o.valor)}</div></div>`;
 }
 
 /* ---------- Cartões ---------- */
@@ -651,7 +651,7 @@ function vRelat() {
 }
 function itensCategoria(cat, ks) {
   const out = [];
-  for (const o of OCC) if (ks.includes(o.key) && o.l.tipo === "despesa" && o.l.categoria === cat) { const v = minhaParte(o); if (v) out.push({ d: o.l.descricao, m: mCurto(o.key) + " · " + dBR(o.l.data), v }); }
+  for (const o of OCC) if (ks.includes(o.key) && o.l.tipo === "despesa" && o.l.categoria === cat) { const v = minhaParte(o); if (v) out.push({ d: o.l.apelido || o.l.descricao, m: mCurto(o.key) + " · " + dBR(o.l.data), v }); }
   for (const k of ks) for (const x of fixasMes(k)) if (x.f.categoria === cat) out.push({ d: x.f.descricao, m: mCurto(k) + " · conta fixa", v: x.valor });
   return out;
 }
@@ -685,9 +685,10 @@ function vImportar() {
     h += `<div class="sec">${esc(I.arquivo)} · ${I.rows.length} linha(s) encontrada(s) <span>${inc.length} serão lançadas · ${brl(sum(inc, r => Math.abs(r.valor)))}</span></div>`;
     h += `<p class="note">Já vem tudo no seu nome. Mude só o que for de outra pessoa. Linhas desmarcadas são ignoradas (repetidas, pagamentos de fatura ou contas fixas já cadastradas).</p>`;
     const pessoasOpts = n => `<option value="eu">Eu</option>` + pessoas().map(p => `<option ${p.nome === n ? "selected" : ""}>${esc(p.nome)}</option>`).join("");
-    h += `<div class="card scroll imp" style="padding:6px"><table class="tbl"><thead><tr><th></th><th>Data</th><th>Descrição</th><th class="n">Valor</th><th>Categoria</th>${I.modo === "fatura" ? "<th>De quem</th>" : ""}</tr></thead><tbody>
+    h += `<div class="card scroll imp" style="padding:6px"><table class="tbl"><thead><tr><th></th><th>Data</th><th>Descrição</th><th>Do que foi</th><th class="n">Valor</th><th>Categoria</th>${I.modo === "fatura" ? "<th>De quem</th>" : ""}</tr></thead><tbody>
       ${I.rows.map((r, i) => `<tr style="${r.inc ? "" : "opacity:.5"}"><td><input type="checkbox" data-imp="inc" data-i="${i}" ${r.inc ? "checked" : ""} style="width:22px;height:22px"></td>
         <td style="white-space:nowrap">${dBR(r.data).slice(0, 5)}</td><td>${esc(r.descricao)}${r.parc ? ` <span class="pill b">${r.parc.x}/${r.parc.y}</span>` : ""}${r.aviso ? `<div class="sub">${esc(r.aviso)}</div>` : ""}</td>
+        <td><input data-imp="apl" data-i="${i}" value="${esc(r.apelido || "")}" placeholder="opcional" style="min-width:120px;border:1px solid var(--border);border-radius:8px;padding:6px;background:var(--surface);font-size:14px"></td>
         <td class="n ${r.tipo === "entrada" ? "green" : ""}">${r.tipo === "entrada" ? "+" : ""}${brl(Math.abs(r.valor))}</td>
         <td><select data-imp="cat" data-i="${i}">${opcoesCat(r.tipo, r.categoria)}</select></td>
         ${I.modo === "fatura" ? `<td><select data-imp="pag" data-i="${i}">${pessoasOpts(r.pagador)}</select></td>` : ""}</tr>`).join("")}</tbody></table></div>
@@ -734,7 +735,8 @@ function modalLanc(l, opts = {}) {
   <form id="fLanc">
   <div class="seg"><button type="button" class="${l.tipo === "despesa" ? "on" : ""}" data-act="lTipo" data-v="despesa">Gasto</button><button type="button" class="${l.tipo === "entrada" ? "on" : ""}" data-act="lTipo" data-v="entrada">Entrada</button></div>
   <input type="hidden" name="tipo" value="${l.tipo}">
-  <div class="f"><label>Descrição</label><input name="descricao" required value="${esc(l.descricao)}" placeholder="Ex.: Posto Shell"></div>
+  <div class="f"><label>Descrição (como vem no banco)</label><input name="descricao" required value="${esc(l.descricao)}" placeholder="Ex.: Posto Shell"></div>
+  <div class="f"><label>Do que foi (opcional)</label><input name="apelido" value="${esc(l.apelido || "")}" placeholder="Ex.: ração da Mel, presente da mãe"></div>
   <div class="f2"><div class="f"><label>Valor (R$)</label><input name="valor" inputmode="decimal" required value="${valorTot === "" ? "" : String(valorTot).replace(".", ",")}"></div>
   <div class="f"><label>Data</label><input type="date" name="data" required value="${esc(l.data)}"></div></div>
   <div class="f"><label>Categoria</label><select name="categoria" id="lCat">${opcoesCat(l.tipo, l.categoria || (l.tipo === "entrada" ? "Honorários" : "Outros gastos"))}</select></div>
@@ -766,7 +768,7 @@ function modalLanc(l, opts = {}) {
     let modo = parc ? F.modo.value : "total"; if (parc && n === 0) modo = "parcela";
     const obj = { tipo, descricao: F.descricao.value.trim(), data: F.data.value, categoria: F.categoria.value, forma: F.forma.value,
       cartaoId: F.forma.value === "cartao" ? F.cartaoId.value : "", parcelas: n, valorParcela: r2(modo === "total" && n > 1 ? v / n : v),
-      pagador: tipo === "despesa" ? F.pagador.value : "eu", obs: F.obs.value.trim(), origem: novo ? (opts.origem || "manual") : l.origem, importKey: l.importKey || "" };
+      pagador: tipo === "despesa" ? F.pagador.value : "eu", apelido: F.apelido.value.trim(), obs: F.obs.value.trim(), origem: novo ? (opts.origem || "manual") : l.origem, importKey: l.importKey || "" };
     if (F.dividir && obj.pagador === "eu" && F.dividir.value === "s") obj.parteLink = Math.min(100, Math.max(1, parseInt(F.pct.value) || 50));
     if (obj.forma === "cartao" && !obj.cartaoId) { toast("Cadastre um cartão primeiro"); return; }
     try { await salvarLanc(obj, novo ? null : l); fechar(); toast("Salvo"); } catch (err) { toast("Erro ao salvar: " + (err.code || err.message)); }
@@ -844,7 +846,7 @@ function relatorioPessoa(nome, periodo) {
   const its = (porPessoa(ks)[nome] || []).slice().sort((a, b) => a.o.key.localeCompare(b.o.key) || (a.o.l.data || "").localeCompare(b.o.l.data || ""));
   const tot = sum(its, x => x.v);
   const per = ks.length > 1 ? mLabel(ks[0]) + " a " + mLabel(ks[ks.length - 1]) : mLabel(ks[0]);
-  const linhas = its.map(x => { const c = cardById(x.o.l.cartaoId); return { data: dBR(x.o.l.data), desc: x.o.l.descricao + (x.o.l.parteLink && nome === LINK ? " (parte " + x.o.l.parteLink + "%)" : ""), cartao: c ? c.nome : formaNome(x.o.l.forma), fat: mCurto(x.o.key), parc: x.o.l.parcelas > 1 ? x.o.i + "/" + x.o.l.parcelas : "", v: x.v }; });
+  const linhas = its.map(x => { const c = cardById(x.o.l.cartaoId); return { data: dBR(x.o.l.data), desc: (x.o.l.apelido ? x.o.l.apelido + " (" + x.o.l.descricao + ")" : x.o.l.descricao) + (x.o.l.parteLink && nome === LINK ? " (parte " + x.o.l.parteLink + "%)" : ""), cartao: c ? c.nome : formaNome(x.o.l.forma), fat: mCurto(x.o.key), parc: x.o.l.parcelas > 1 ? x.o.i + "/" + x.o.l.parcelas : "", v: x.v }; });
   S._rp = { nome, per, linhas, tot };
   abrir(`<h2>Gastos de ${esc(nome)}</h2><div class="sub">${esc(per)} · ${its.length} lançamento(s)</div><div class="val" style="margin:8px 0 12px">${brl(tot)}</div>
     <div class="list" style="max-height:45vh;overflow:auto">${linhas.map(l => `<div class="row"><div class="main"><div class="t">${esc(l.desc)}</div><div class="m">${l.data} · ${esc(l.cartao)} · fatura ${l.fat}${l.parc ? " · " + l.parc : ""}</div></div><div class="v">${brl(l.v)}</div></div>`).join("") || "<div class='row'>Nada no período.</div>"}</div>
@@ -934,16 +936,24 @@ async function lerPDF(buf, refKey, modo) {
 }
 function linhasParaRows(linhas, refKey, modo) {
   const out = []; const reG = /(-\s?)?R?\$?\s?(-\s?)?\d{1,3}(?:\.\d{3})*,\d{2}(\s*(?:-|D|C)(?![A-Za-z]))?/gi;
-  for (const l of linhas) {
-    const md = l.match(/^(\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?|\d{1,2}\s+(?:de\s+)?[A-Za-zç]{3})\b/); if (!md) continue;
-    const resto = l.slice(md[0].length); const vs = [...resto.matchAll(reG)]; if (!vs.length) continue;
-    const data = parseData(md[1], refKey); if (!data) continue;
+  const reD = /^(\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?|\d{1,2}\s+(?:de\s+)?[A-Za-zç]{3})\b/;
+  const info = linhas.map(l => ({ l, md: l.match(reD), usado: false }));
+  const solta = i => { const x = info[i]; return x && !x.usado && !x.md && /[A-Za-zÀ-ú]{3}/.test(x.l) && !/\d{1,3}(?:\.\d{3})*,\d{2}/.test(x.l) && !/^(data|descri|valor|saldo|id da|p[aá]gina|extrato|per[ií]odo|movimenta)/i.test(x.l.trim()) ? x : null; };
+  info.forEach((x, i) => {
+    const md = x.md; if (!md) return;
+    const resto = x.l.slice(md[0].length); const vs = [...resto.matchAll(reG)]; if (!vs.length) return;
+    const data = parseData(md[1], refKey); if (!data) return;
     const mv = modo === "extrato" && vs.length >= 2 ? vs[vs.length - 2] : vs[vs.length - 1];
     let v = parseNum(mv[0].replace(/\s*[DC]\s*$/i, "").replace(/-\s*$/, "")); if (/(-|D)\s*$/i.test(mv[0].trim()) && !/^-/.test(mv[0].trim())) v = -Math.abs(v);
-    const desc = resto.slice(0, mv.index).replace(/R\$\s*-?\d{1,3}(?:\.\d{3})*,\d{2}/g, "").trim();
-    if (!desc || /saldo|total da fatura|total de/i.test(desc) || isNaN(v) || v === 0) continue;
-    out.push({ data, descricao: desc, valor: v });
-  }
+    let desc = resto.slice(0, mv.index).replace(/R\$\s*-?\d{1,3}(?:\.\d{3})*,\d{2}/g, "").trim();
+    if (!/[A-Za-zÀ-ú]{3}/.test(desc)) { // descrição quebrada em linhas acima/abaixo (PDF)
+      const acima = solta(i - 1), abaixo = solta(i + 1); const partes = [];
+      if (acima) { acima.usado = true; partes.push(acima.l); } if (abaixo) { abaixo.usado = true; partes.push(abaixo.l); }
+      desc = (partes.join(" ") + " " + desc).trim();
+    }
+    if (/saldo|total da fatura|total de/i.test(desc) || isNaN(v) || v === 0) return;
+    x.usado = true; out.push({ data, descricao: desc, valor: v });
+  });
   return out;
 }
 function palavraChave(desc) { const w = norm(desc).replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(x => x.length >= 3 && !/^(pix|compra|pag|pagto|pagamento|transf|transferencia|enviado|recebido|debito|credito|cartao|parc|parcela|www|com|ltda)$/.test(x)); return w[0] || ""; }
@@ -1013,7 +1023,7 @@ async function processarArquivo(file) {
     else { let txt = await file.text(); if (/Ã|�/.test(txt)) { try { txt = new TextDecoder("windows-1252").decode(await file.arrayBuffer()); } catch (e) {} }
       rows = /<OFX>|<STMTTRN>/i.test(txt) ? lerOFX(txt) : lerCSV(txt, ref); }
   } catch (e) { toast("Não consegui ler o arquivo: " + e.message); return; }
-  rows.forEach(r => { r.descricao = String(r.descricao || "").replace(/\b\d{9,}\b/g, "").replace(/\s+/g, " ").trim() || "Sem descrição"; });
+  rows.forEach(r => { const d = String(r.descricao || "").replace(/\b\d{9,}\b/g, "").replace(/\s+/g, " ").trim(); r.semDesc = !/[A-Za-zÀ-ú]{2}/.test(d); r.descricao = r.semDesc ? "Descrição não lida" : d; });
   if (!rows.length) { toast("Não encontrei lançamentos nesse arquivo"); return; }
   const lancs = kind("lanc"); const chaves = new Set([...lancs.map(l => l.importKey), ...S.shared.map(s => s.importKey)].filter(Boolean));
   const manuais = lancs.filter(l => l.origem !== "import"); const usados = new Set();
@@ -1055,6 +1065,7 @@ async function processarArquivo(file) {
       return o;
     });
   }
+  I.rows.forEach(o => { if (o.semDesc && !o.aviso) o.aviso = "o arquivo não trouxe a descrição: preencha o Do que foi"; });
   I.arquivo = file.name; I.regrasNovas = {}; render();
 }
 async function confirmarImportacao() {
@@ -1073,7 +1084,7 @@ async function confirmarImportacao() {
     } else {
       l = { tipo: r.tipo, descricao: r.descricao, categoria: r.categoria, valorParcela: v, parcelas: 1, data: r.data, forma: r.forma, cartaoId: "", pagador: "eu", origem: "import", importKey: r.key, obs: I.conta || "" };
     }
-    l.importId = importId; l.importNome = importNome;
+    l.importId = importId; l.importNome = importNome; if (r.apelido && r.apelido.trim()) l.apelido = r.apelido.trim();
     if (S.perfil === "roseli" && l.pagador === LINK) { await salvarLanc(l, null); n++; continue; }
     const obj = { kind: "lanc", obs: "", ...l, atualizado: Date.now() }; const nid = uid();
     registrar({ c: "item", id: nid, prev: null }); b.set(itemRef(nid), obj); ops++; n++;
@@ -1248,6 +1259,7 @@ function modalLote2() {
   abrir(`<h2>Alterar ${n} lançamento(s)</h2><form id="fMulti"><p class="note">Deixe em "não alterar" o que não quiser mudar.</p>
     <div class="f"><label>Categoria</label><select name="categoria"><option value="">não alterar</option>${opcoesCat("despesa", "")}<optgroup label="Entradas">${catsEnt().map(c => `<option>${esc(c)}</option>`).join("")}</optgroup></select></div>
     <div class="f"><label>De quem é</label><select name="pagador"><option value="">não alterar</option><option value="eu">Meu</option>${pessoas().map(p => `<option>${esc(p.nome)}</option>`).join("")}</select></div>
+    <div class="f"><label>Do que foi</label><input name="apelido" placeholder="não alterar"></div>
     <div class="f"><label>Data</label><input type="date" name="data"></div>
     <div class="f2"><div class="f"><label>Como foi pago</label><select name="forma"><option value="">não alterar</option>${["pix", "debito", "boleto", "dinheiro", "cartao", "outro"].map(f => `<option value="${f}">${formaNome(f)}</option>`).join("")}</select></div>
     <div class="f"><label>Cartão (se cartão)</label><select name="cartaoId">${optsCartao("")}</select></div></div>
@@ -1255,7 +1267,7 @@ function modalLote2() {
   $("#fMulti").onsubmit = async e => { e.preventDefault(); const F = e.target; S.novoGrupo = true;
     const ls = allLancs().filter(l => S.sel.has(l.id) && !l.ro); let n2 = 0;
     for (const l of ls) { const o = { ...l };
-      if (F.categoria.value) o.categoria = F.categoria.value; if (F.pagador.value && o.tipo === "despesa") { o.pagador = F.pagador.value; if (o.pagador !== "eu") o.parteLink = 0; }
+      if (F.apelido.value.trim()) o.apelido = F.apelido.value.trim(); if (F.categoria.value) o.categoria = F.categoria.value; if (F.pagador.value && o.tipo === "despesa") { o.pagador = F.pagador.value; if (o.pagador !== "eu") o.parteLink = 0; }
       if (F.data.value) { o.data = F.data.value; delete o.mesRef; } if (F.forma.value) { o.forma = F.forma.value; o.cartaoId = o.forma === "cartao" ? F.cartaoId.value : ""; delete o.mesRef; }
       await salvarLanc(o, l); n2++; }
     S.sel = null; fechar(); toast(n2 + " lançamento(s) alterado(s)"); };
@@ -1422,7 +1434,7 @@ document.addEventListener("paste", e => {
   if (!it) { if (e.target.id === "colarPrint") { e.preventDefault(); toast("Não há imagem copiada. Copie o print e tente de novo."); } return; }
   e.preventDefault(); const f = it.getAsFile(); if (f) processarArquivo(f);
 });
-document.addEventListener("input", e => { if (e.target.id === "colarCupom") { e.target.innerHTML = "Clique aqui e aperte <b>Ctrl+V</b>"; return; } if (e.target.id === "cupMercado") { S.cup.mercado = e.target.value; return; } if (e.target.dataset && e.target.dataset.cup && e.target.dataset.cup !== "inc" && e.target.dataset.cup !== "un") { const r = S.cup.rows[+e.target.dataset.i]; const f = e.target.dataset.cup; r[f] = f === "nome" ? e.target.value : (parseNum(e.target.value) || 0); return; } if (e.target.id === "colarPrint") { e.target.innerHTML = 'Clique aqui e aperte <b>Ctrl+V</b>'; return; } if (e.target.id === "busca") { S.busca = e.target.value; render(); } else if (e.target.id === "impConta") S.imp.conta = e.target.value; });
+document.addEventListener("input", e => { if (e.target.dataset && e.target.dataset.imp === "apl") { S.imp.rows[+e.target.dataset.i].apelido = e.target.value; return; } if (e.target.id === "colarCupom") { e.target.innerHTML = "Clique aqui e aperte <b>Ctrl+V</b>"; return; } if (e.target.id === "cupMercado") { S.cup.mercado = e.target.value; return; } if (e.target.dataset && e.target.dataset.cup && e.target.dataset.cup !== "inc" && e.target.dataset.cup !== "un") { const r = S.cup.rows[+e.target.dataset.i]; const f = e.target.dataset.cup; r[f] = f === "nome" ? e.target.value : (parseNum(e.target.value) || 0); return; } if (e.target.id === "colarPrint") { e.target.innerHTML = 'Clique aqui e aperte <b>Ctrl+V</b>'; return; } if (e.target.id === "busca") { S.busca = e.target.value; render(); } else if (e.target.id === "impConta") S.imp.conta = e.target.value; });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "frase") { e.preventDefault(); lancarFrase(); } if (e.key === "Escape") { if (S.sel && !$("#modal").innerHTML) { S.sel = null; render(); } else fechar(); }
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && S.user) { const t = e.target; if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable || $("#modal").innerHTML) return; e.preventDefault(); desfazer(); } });
 document.addEventListener("submit", () => { S.novoGrupo = true; }, true);
