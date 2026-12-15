@@ -670,7 +670,7 @@ function vImportar() {
   } else {
     h += `<div class="f"><label>De qual conta é o extrato?</label><input id="impConta" placeholder="Ex.: Nubank conta, Sicredi conta" value="${esc(I.conta)}"></div>`;
   }
-  h += I.modo === "print" ? `<div class="f"><label>Print do relatório (imagem)</label><input type="file" id="impArq" accept="image/*"></div></div>` : `<div class="f"><label>Arquivo (CSV, OFX ou PDF)</label><input type="file" id="impArq" accept=".csv,.ofx,.qfx,.txt,.pdf,text/csv,application/pdf"></div>
+  h += I.modo === "print" ? `<div class="f"><label>Cole o print aqui</label><div id="colarPrint" contenteditable="true" inputmode="none" style="border:2px dashed var(--brand);border-radius:12px;padding:26px 14px;text-align:center;color:var(--ink-soft);background:var(--brand-soft);min-height:90px;cursor:text;outline:none">Clique aqui e aperte <b>Ctrl+V</b><br><span class="sub">No celular: toque e segure aqui e escolha <b>Colar</b></span></div></div><div class="f"><label>Ou escolha a imagem salva</label><input type="file" id="impArq" accept="image/*"></div></div>` : `<div class="f"><label>Arquivo (CSV, OFX ou PDF)</label><input type="file" id="impArq" accept=".csv,.ofx,.qfx,.txt,.pdf,text/csv,application/pdf"></div>
     <p class="note">Dica: no app ou internet banking, procure "exportar", "baixar extrato" ou "enviar fatura por e-mail" e escolha CSV ou OFX. PDF também funciona, mas confira os valores com mais atenção.</p></div>`;
   if (I.rows) {
     const inc = I.rows.filter(r => r.inc);
@@ -984,7 +984,7 @@ async function processarArquivo(file) {
     I.rows = linhas.map(x => { const o = { data: I.dataRec, descricao: "Honorários: " + x.nome + " (" + nomeRegra[x.regra] + ")", valor: x.valor, tipo: "entrada", forma: "pix", categoria: "Honorários", pagador: "eu", inc: x.valor > 0, aviso: x.confere ? "" : "confira o valor: a leitura pode ter falhado" };
       o.key = ["escritorio", keyOf(I.dataRec), norm(x.nome).replace(/[^a-z0-9]/g, ""), x.valor.toFixed(2)].join("|");
       if (chaves.has(o.key)) { o.inc = false; o.aviso = "já lançado"; } return o; });
-    I.arquivo = file.name || "print"; I.regrasNovas = {}; render(); return;
+    I.arquivo = (file.name && file.name !== "image.png") ? file.name : "Print colado"; I.regrasNovas = {}; render(); return;
   } const nome = file.name.toLowerCase(); let rows = [];
   const ref = I.modo === "fatura" ? I.mes : keyOf(hoje());
   try {
@@ -1184,7 +1184,13 @@ document.addEventListener("change", e => {
     if (t.dataset.imp === "pag") r.pagador = t.value;
   }
 });
-document.addEventListener("input", e => { if (e.target.id === "busca") { S.busca = e.target.value; render(); } else if (e.target.id === "impConta") S.imp.conta = e.target.value; });
+document.addEventListener("paste", e => {
+  if (S.tab !== "importar" || !S.imp || S.imp.modo !== "print") return;
+  const it = [...(e.clipboardData?.items || [])].find(i => i.type && i.type.startsWith("image/"));
+  if (!it) { if (e.target.id === "colarPrint") { e.preventDefault(); toast("Não há imagem copiada. Copie o print e tente de novo."); } return; }
+  e.preventDefault(); const f = it.getAsFile(); if (f) processarArquivo(f);
+});
+document.addEventListener("input", e => { if (e.target.id === "colarPrint") { e.target.innerHTML = 'Clique aqui e aperte <b>Ctrl+V</b>'; return; } if (e.target.id === "busca") { S.busca = e.target.value; render(); } else if (e.target.id === "impConta") S.imp.conta = e.target.value; });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "frase") { e.preventDefault(); lancarFrase(); } if (e.key === "Escape") fechar(); });
 }
 </script>
