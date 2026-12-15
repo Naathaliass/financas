@@ -310,10 +310,15 @@ const fixasMes = K => fixas().map(f => fixaOcc(f, K)).filter(Boolean);
 function fatura(card, K) {
   const occ = OCC.filter(o => o.key === K && o.l.forma === "cartao" && o.l.cartaoId === card.id && o.l.tipo === "despesa");
   const fx = fixasMes(K).filter(x => x.f.forma === "cartao" && x.f.cartaoId === card.id);
-  const total = sum(occ, o => o.valor) + sum(fx, x => x.valor);
-  const meu = sum(occ, minhaParte) + sum(fx, x => x.valor);
-  return { occ, fx, total, meu, outros: total - meu };
+  const det = sum(occ, o => o.valor) + sum(fx, x => x.valor);
+  const meuDet = sum(occ, minhaParte) + sum(fx, x => x.valor);
+  const man = card.vinculado ? null : totalManual(card, K);
+  if (man != null) { const outros = det - meuDet; const semDet = Math.max(0, r2(man - det)); return { occ, fx, total: man, meu: Math.max(0, man - outros), outros, manual: man, det, semDet }; }
+  return { occ, fx, total: det, meu: meuDet, outros: det - meuDet, det, semDet: 0 };
 }
+function totalManual(card, K) { const v = S.cfg?.ft && S.cfg.ft[card.id + "_" + K]; return v > 0 ? +v : null; }
+const entRecebida = o => !!(o.l.recebidos && o.l.recebidos[o.key]);
+const controlaRec = () => S.perfil === "nathalia";
 function faturaPaga(card, K) {
   if (card.vinculado) { const a = S.shared.find(s => s.id === "acerto_" + K); return !!(a && a.pago); }
   return !!(S.cfg?.fp && S.cfg.fp[card.id + "_" + K]);
@@ -324,8 +329,9 @@ function resumoMes(K) {
   const des = occ.filter(o => o.l.tipo === "despesa" && !EXCL.has(o.l.categoria));
   const fx = fixasMes(K);
   const entradas = sum(ent, o => o.valor);
-  const gastos = sum(des, minhaParte) + sum(fx, x => x.valor);
-  return { entradas, gastos, saldo: entradas - gastos, ent, des, fx };
+  const semDet = sum(cartoes(), c => fatura(c, K).semDet || 0);
+  const gastos = sum(des, minhaParte) + sum(fx, x => x.valor) + semDet;
+  return { entradas, gastos, saldo: entradas - gastos, ent, des, fx, semDet };
 }
 function porCategoria(keys) {
   const m = {};
@@ -333,6 +339,7 @@ function porCategoria(keys) {
     const r = resumoMes(K);
     for (const o of r.des) { const v = minhaParte(o); if (v) m[o.l.categoria || "Outros gastos"] = (m[o.l.categoria || "Outros gastos"] || 0) + v; }
     for (const x of r.fx) m[x.f.categoria || "Outros gastos"] = (m[x.f.categoria || "Outros gastos"] || 0) + x.valor;
+    if (r.semDet > 0.004) m["Fatura sem detalhe"] = (m["Fatura sem detalhe"] || 0) + r.semDet;
   }
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
 }
@@ -366,6 +373,7 @@ async function salvarLanc(l, prev) {
     const obj = { kind: "lanc", tipo: l.tipo, descricao: l.descricao, categoria: l.categoria, valorParcela: +l.valorParcela, parcelas: +l.parcelas || 0,
       data: l.data, forma: l.forma, cartaoId: l.forma === "cartao" ? l.cartaoId : "", pagador: l.pagador || "eu", apelido: l.apelido || "", obs: l.obs || "", origem: l.origem || "manual", importKey: l.importKey || "" };
     if (l.mesRef) obj.mesRef = l.mesRef;
+    const rec = l.recebidos || (prev && prev.recebidos); if (rec && l.tipo === "entrada") obj.recebidos = rec;
     if (l.importId) { obj.importId = l.importId; obj.importNome = l.importNome || ""; }
     if (prev && !prev.shared) obj.id = prev.id;
     await saveItem(obj);
@@ -477,6 +485,16 @@ function vInicio() {
   for (const c of cartoes()) { const f = fatura(c, K); if (f.total > 0.004) contas.push({ tipo: "fatura", id: c.id, nome: "Fatura " + c.nome, dia: +c.vence, valor: c.vinculado ? f.meu : f.total, pago: faturaPaga(c, K), info: c.vinculado ? "acerto com a Roseli" : (f.outros > 0.004 ? "sua parte " + brl(f.meu) : "cartão") }); }
   contas.sort((a, b) => a.dia - b.dia);
   const aPagar = sum(contas.filter(c => !c.pago), c => c.valor);
+  if (controlaRec()) {
+    const outrosG = OCC.filter(o => o.key === K && o.l.tipo === "despesa" && o.l.forma !== "cartao" && !EXCL.has(o.l.categoria));
+    const pagoT = sum(contas.filter(c => c.pago), c => c.valor) + sum(outrosG, minhaParte); const totP = pagoT + aPagar;
+    const ents = OCC.filter(o => o.key === K && o.l.tipo === "entrada" && !EXCL.has(o.l.categoria));
+    const recT = sum(ents.filter(entRecebida), o => o.valor), falR = sum(ents.filter(o => !entRecebida(o)), o => o.valor);
+    const bloco = (tit, a, la, b, lb, tot, cor, tab) => `<div class="card click" data-act="tab" data-v="${tab}" style="cursor:pointer"><div class="sub" style="font-weight:600">${tit}</div>
+      <div style="display:flex;justify-content:space-between;gap:10px;margin-top:6px"><div><div class="sub">${la}</div><div style="font-size:20px;font-weight:700" class="${cor}">${brl(a)}</div></div><div style="text-align:right"><div class="sub">${lb}</div><div style="font-size:20px;font-weight:700" class="${b > 0.004 ? "red" : ""}">${brl(b)}</div></div></div>
+      <div class="prog" style="margin-top:8px"><div class="fill" style="width:${tot > 0 ? Math.min(100, a / tot * 100) : 0}%"></div></div></div>`;
+    h += `<div class="grid2" style="margin-top:12px">${bloco("Pagamentos do mês", pagoT, "Pago", aPagar, "Falta pagar", totP, "green", "saidas")}${bloco("Recebimentos do mês", recT, "Recebido", falR, "Falta receber", recT + falR, "green", "entradas")}</div>`;
+  }
   h += `<div class="grid2"><div><div class="sec">Contas do mês <span>${aPagar > 0 ? "falta pagar " + brl(aPagar) : "tudo pago"}</span></div>`;
   h += contas.length ? `<div class="list">${contas.map(c => {
     const dt = K + "-" + pad(c.dia); const atras = !c.pago && hoje() > dt; const hj = !c.pago && hoje() === dt;
@@ -545,7 +563,7 @@ function vEntradas() {
   const conta = occ.filter(o => !EXCL.has(o.l.categoria)); const tot = sum(conta, o => o.valor);
   const porCat = {}; conta.forEach(o => porCat[o.l.categoria] = (porCat[o.l.categoria] || 0) + o.valor);
   let h = barraLista();
-  h += `<div class="stats">${stat("Entradas do mês", brl(tot), conta.length + " lançamento(s)", "green")}${Object.entries(porCat).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, v]) => stat(esc(c), brl(v), "")).join("")}</div>`;
+  h += `<div class="stats">${stat("Entradas do mês", brl(tot), conta.length + " lançamento(s)", "green")}${controlaRec() ? stat("Recebido", brl(sum(conta.filter(entRecebida), o => o.valor)), "", "green") + stat("Falta receber", brl(sum(conta.filter(o => !entRecebida(o)), o => o.valor)), conta.filter(o => !entRecebida(o)).length + " lançamento(s)", "red") : ""}${Object.entries(porCat).sort((a, b) => b[1] - a[1]).slice(0, controlaRec() ? 1 : 3).map(([c, v]) => stat(esc(c), brl(v), "")).join("")}</div>`;
   h += `<div class="bar"><button class="btn p" data-act="novoLanc" data-tipo="entrada">+ Nova entrada</button></div>`;
   h += barraSel(occ);
   h += occ.length ? `<div class="list">${occ.map(o => linhaOcc(o, !!S.sel)).join("")}</div>` : vazio("Nenhuma entrada neste mês", "Lance pelo botão acima, pela frase (\"recebi 500 de honorários\") ou pelo print do escritório em Importar.");
@@ -576,6 +594,9 @@ function linhaOcc(o, sel) {
   const parc = l.parcelas > 1 ? ` · parcela ${o.i}/${l.parcelas}` : (+l.parcelas === 0 && l.tipo === "despesa" && l.obs && /parcela/i.test(l.obs) ? " · parcelas a definir" : "");
   const quem = l.pagador !== "eu" ? `<span class="pill b">${esc(l.pagador)}</span>` : l.parteLink ? `<span class="pill b">dividida ${l.parteLink}%</span>` : "";
   const sinal = l.tipo === "entrada" ? "green" : "";
+  if (!sel && l.tipo === "entrada" && controlaRec() && !l.ro) { const rc = entRecebida(o);
+    return `<div class="row"><button class="chk ${rc ? "on" : ""}" data-act="recEnt" data-v="${esc(l.id)}" data-k="${o.key}" aria-label="Marcar como recebido">${rc ? "✓" : ""}</button><div class="main click" data-act="editLanc" data-v="${esc(l.id)}" style="cursor:pointer"><div class="t">${esc(l.apelido || l.descricao)}</div>
+    <div class="m">${l.apelido ? esc(l.descricao) + " · " : ""}${dBR(l.data)} · ${esc(l.categoria)} · ${formaNome(l.forma)}${parc}${rc ? "" : " · a receber"}</div></div>${!rc && hoje() > l.data ? `<span class="pill late">atrasado</span>` : ""}<div class="v green">+${brl(o.valor)}</div></div>`; }
   const ck = sel ? (l.ro ? `<span class="chk" style="opacity:.25"></span>` : `<span class="chk ${S.sel.has(l.id) ? "on" : ""}">${S.sel.has(l.id) ? "✓" : ""}</span>`) : "";
   return `<div class="row click" data-act="${sel ? "selLanc" : "editLanc"}" data-v="${esc(l.id)}">${ck}<div class="main"><div class="t">${esc(l.apelido || l.descricao)}</div>
     <div class="m">${l.apelido ? esc(l.descricao) + " · " : ""}${dBR(l.data)} · ${esc(l.categoria)} · ${l.forma === "cartao" ? esc(card ? card.nome : "cartão") : formaNome(l.forma)}${parc}${l.ro ? " · lançado pela Roseli" : ""}</div></div>${quem}<div class="v ${sinal}">${l.tipo === "entrada" ? "+" : ""}${brl(o.valor)}</div></div>`;
@@ -595,6 +616,9 @@ function vCartoes() {
   h += `<div class="sec">${esc(c.nome)} · fatura de ${mLabel(K)} <span><button class="btn g s" data-act="editCartao" data-v="${c.id}">Editar cartão</button></span></div>`;
   h += `<div class="stats">${stat("Total da fatura", brl(f.total), "fecha dia " + c.fecha + " · vence dia " + c.vence)}${stat(c.vinculado ? "Você paga à Roseli" : "Sua parte", brl(f.meu), "", "brand")}
     ${stat("De outras pessoas", brl(f.outros), "", "amber")}${stat("Melhor dia de compra", "dia " + melhor, "compras a partir desse dia caem na fatura seguinte")}</div>`;
+  if (!c.vinculado) h += f.manual != null
+    ? `<p class="note" style="margin-top:10px">Total informado por você: <b>${brl(f.manual)}</b>.${f.det > 0.004 ? " Compras lançadas: " + brl(f.det) + "." : ""}${f.semDet > 0.004 ? " " + brl(f.semDet) + " entram nos relatórios como Fatura sem detalhe." : ""} <button class="btn g s" data-act="faturaManual" data-v="${c.id}">Alterar</button></p>`
+    : `<p class="note" style="margin-top:10px">Não quer lançar as compras? <button class="btn g s" data-act="faturaManual" data-v="${c.id}">Informar só o valor total</button></p>`;
   if (c.vinculado) h += `<p class="note" style="margin-top:10px">As compras deste cartão marcadas com o seu nome e a sua parte das contas da casa vêm direto do sistema da Roseli.</p>`;
   const pg = faturaPaga(c, K);
   h += `<div class="bar"><button class="btn ${pg ? "g" : "p"}" data-act="pagaFat" data-v="${c.id}">${pg ? "✓ Fatura paga (desfazer)" : "Marcar fatura como paga"}</button>
@@ -761,6 +785,7 @@ function modalLanc(l, opts = {}) {
   <div class="f"><label>Do que foi (opcional)</label><input name="apelido" value="${esc(l.apelido || "")}" placeholder="Ex.: ração da Mel, presente da mãe"></div>
   <div class="f2"><div class="f"><label>Valor (R$)</label><input name="valor" inputmode="decimal" required value="${valorTot === "" ? "" : String(valorTot).replace(".", ",")}"></div>
   <div class="f"><label>Data</label><input type="date" name="data" required value="${esc(l.data)}"></div></div>
+  ${controlaRec() ? `<div class="f" id="lRecBox" style="${l.tipo === "entrada" && !(+l.parcelas > 1) ? "" : "display:none"}"><label>Já recebi?</label><select name="recebi"><option value="n">Não, ainda vou receber</option><option value="s" ${l.recebidos && l.recebidos[keyOf(l.data)] ? "selected" : ""}>Sim, o dinheiro já caiu</option></select></div>` : ""}
   <div class="f"><label>Categoria</label><select name="categoria" id="lCat">${opcoesCat(l.tipo, l.categoria || (l.tipo === "entrada" ? "Honorários" : "Outros gastos"))}</select></div>
   <div class="f2"><div class="f"><label>Como foi pago</label><select name="forma" id="lForma">${["pix", "debito", "boleto", "dinheiro", "cartao", "outro"].map(f => `<option value="${f}" ${l.forma === f ? "selected" : ""}>${formaNome(f)}${f === "cartao" ? " de crédito" : ""}</option>`).join("")}</select></div>
   <div class="f" id="lCardBox" style="${l.forma === "cartao" ? "" : "display:none"}"><label>Cartão</label><select name="cartaoId">${optsCartao(l.cartaoId)}</select></div></div>
@@ -791,10 +816,19 @@ function modalLanc(l, opts = {}) {
     const obj = { tipo, descricao: F.descricao.value.trim(), data: F.data.value, categoria: F.categoria.value, forma: F.forma.value,
       cartaoId: F.forma.value === "cartao" ? F.cartaoId.value : "", parcelas: n, valorParcela: r2(modo === "total" && n > 1 ? v / n : v),
       pagador: tipo === "despesa" ? F.pagador.value : "eu", apelido: F.apelido.value.trim(), obs: F.obs.value.trim(), origem: novo ? (opts.origem || "manual") : l.origem, importKey: l.importKey || "" };
+    if (F.recebi && tipo === "entrada" && n <= 1) { const rc = { ...(l.recebidos || {}) }; delete rc[keyOf(l.data || "")]; if (F.recebi.value === "s") rc[keyOf(obj.data)] = true; obj.recebidos = rc; }
     if (F.dividir && obj.pagador === "eu" && F.dividir.value === "s") obj.parteLink = Math.min(100, Math.max(1, parseInt(F.pct.value) || 50));
     if (obj.forma === "cartao" && !obj.cartaoId) { toast("Cadastre um cartão primeiro"); return; }
     try { await salvarLanc(obj, novo ? null : l); fechar(); toast("Salvo"); } catch (err) { toast("Erro ao salvar: " + (err.code || err.message)); }
   };
+}
+function modalFaturaManual(c) {
+  const K = S.ym; const atual = totalManual(c, K);
+  abrir(`<h2>Valor da fatura ${esc(c.nome)}</h2><p class="sub">Fatura que vence em ${mLabel(K)}. Esse valor passa a valer como total da fatura, sem precisar lançar as compras.</p>
+  <form id="fFt"><div class="f"><label>Valor total (R$)</label><input name="v" inputmode="decimal" value="${atual ? String(atual).replace(".", ",") : ""}" placeholder="Ex.: 1.250,90"></div>
+  <div class="acts">${atual ? `<button type="button" class="btn d left" data-act="ftLimpar" data-v="${c.id}" data-k="${K}">Remover valor</button>` : ""}<button type="button" class="btn g" data-act="fechar">Cancelar</button><button class="btn p">Salvar</button></div></form>`);
+  $("#fFt").onsubmit = async e => { e.preventDefault(); const v = parseNum(e.target.v.value); if (!(v > 0)) { toast("Informe um valor válido"); return; }
+    await saveCfg({ ft: { ...(S.cfg.ft || {}), [c.id + "_" + K]: r2(v) } }); fechar(); toast("Valor da fatura salvo"); };
 }
 function modalCartao(c) {
   const novo = !c; c = c || { nome: "", fecha: "", vence: "", vinculado: false };
@@ -1075,7 +1109,7 @@ async function processarArquivo(file) {
       const o = { ...r, tipo, forma, categoria: adivinharCat(r.descricao, tipo), pagador: "eu", inc: true, aviso: "" };
       o.key = chaveImp(conta, r);
       if (chaves.has(o.key)) { o.inc = false; o.aviso = "já importado"; }
-      if (o.inc) { const m = achaManual(r, null, tipo); if (m) { o.inc = false; o.aviso = "já lançado por você: " + m.descricao + ", " + dBR(m.data).slice(0, 5); } }
+      if (o.inc) { const m = achaManual(r, null, tipo); if (m) { o.inc = false; if (tipo === "entrada") o.manualId = m.id; o.aviso = "já lançado por você: " + m.descricao + ", " + dBR(m.data).slice(0, 5); } }
       if (o.inc && tipo === "entrada") { const v = Math.abs(r.valor); const hm = lancs.find(l => !usados.has(l.id) && l.tipo === "entrada" && l.categoria === "Honorários" && l.data && Math.abs(l.valorParcela - v) < 0.01 && Math.abs(mDiff(keyOf(l.data), keyOf(r.data))) <= 1); if (hm) { usados.add(hm.id); o.inc = false; o.categoria = "Honorários"; o.aviso = "já lançado como honorário: " + hm.descricao; } }
       if (ehMinhaTransf(r.descricao)) { o.categoria = "Transferência ou aplicação"; o.inc = false; o.aviso = "transferência entre suas contas (não conta como gasto nem entrada)"; }
       else if (EXCL.has(o.categoria)) { o.inc = false; o.aviso = "não conta como gasto (fatura ou aplicação)"; }
@@ -1097,6 +1131,7 @@ async function confirmarImportacao() {
   const fixasPagar = {}; const importId = uid(); const importNome = I.modo === "fatura" ? "Fatura " + (card ? card.nome : "") + " " + mCurto(I.mes) : I.modo === "print" ? "Print do escritório " + mCurto(keyOf(I.dataRec || hoje())) : "Extrato " + (I.conta || "conta");
   for (const r of I.rows) {
     if (r.fixa) { (fixasPagar[r.fixa] = fixasPagar[r.fixa] || []).push(r.fixaK); continue; }
+    if (r.manualId && I.modo === "extrato") { const m = S.items.find(i => i.id === r.manualId); if (m && !(m.recebidos && m.recebidos[keyOf(m.data)])) { registrar({ c: "item", id: m.id, prev: limpo(m) }); b.set(itemRef(m.id), { recebidos: { ...(m.recebidos || {}), [keyOf(m.data)]: true } }, { merge: true }); ops++; } continue; }
     if (!r.inc) continue;
     const v = Math.abs(r.valor);
     let l;
@@ -1105,6 +1140,7 @@ async function confirmarImportacao() {
       else l = { tipo: "despesa", descricao: r.descricao, categoria: r.categoria, valorParcela: v, parcelas: 1, data: r.data, forma: "cartao", cartaoId: card.id, mesRef: I.mes, pagador: r.pagador, origem: "import", importKey: r.key };
     } else {
       l = { tipo: r.tipo, descricao: r.descricao, categoria: r.categoria, valorParcela: v, parcelas: 1, data: r.data, forma: r.forma, cartaoId: "", pagador: "eu", origem: "import", importKey: r.key, obs: I.conta || "" };
+      if (I.modo === "extrato" && r.tipo === "entrada") l.recebidos = { [keyOf(r.data)]: true };
     }
     l.importId = importId; l.importNome = importNome; if (r.apelido && r.apelido.trim()) l.apelido = r.apelido.trim();
     if (S.perfil === "roseli" && l.pagador === LINK) { await salvarLanc(l, null); n++; continue; }
@@ -1116,6 +1152,9 @@ async function confirmarImportacao() {
   registrar({ c: "cfg", prev: { regras: S.cfg.regras || {} } }); b.set(doc(db, "users", S.user.uid), { regras }, { merge: true });
   try { await b.commit(); } catch (e) { toast("Erro ao lançar: " + (e.code || e.message)); return; }
   S.imp = { ...I, rows: null, arquivo: "" }; toast(n + " lançamento(s) importado(s)"); render();
+  if (I.modo === "fatura" && card && totalManual(card, I.mes) != null) { const f = fatura(card, I.mes);
+    abrir(`<h2>Fatura ${esc(card.nome)}</h2><p>Você tinha informado só o total de ${brl(f.manual)} para a fatura de ${mLabel(I.mes)}. Agora ela tem as compras detalhadas, que somam ${brl(f.det)}.</p><p>Quer usar as compras detalhadas no lugar do valor digitado?</p>
+    <div class="acts"><button class="btn g" data-act="fechar">Manter o valor digitado</button><button class="btn p" data-act="ftLimpar" data-v="${card.id}" data-k="${I.mes}">Usar as compras</button></div>`); }
   function confirmarResto() { toast("Arquivo muito grande: importe em partes."); }
 }
 
@@ -1378,7 +1417,7 @@ document.addEventListener("click", async e => {
       case "novoLanc": modalLanc(null, { card: el.dataset.card, tipo: el.dataset.tipo }); break;
       case "abrirFatura": S.cartaoSel = v; S.tab = "cartoes"; window.scrollTo(0, 0); render(); break;
       case "editLanc": { const l = allLancs().find(x => x.id === v); if (l) modalLanc(l); break; }
-      case "lTipo": { const F = $("#fLanc"); F.tipo.value = v; el.parentNode.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === el)); $("#lCat").innerHTML = opcoesCat(v, v === "entrada" ? "Honorários" : "Outros gastos"); $("#lPagBox").style.display = v === "despesa" ? "" : "none"; break; }
+      case "lTipo": { const F = $("#fLanc"); F.tipo.value = v; el.parentNode.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === el)); $("#lCat").innerHTML = opcoesCat(v, v === "entrada" ? "Honorários" : "Outros gastos"); $("#lPagBox").style.display = v === "despesa" ? "" : "none"; if ($("#lRecBox")) $("#lRecBox").style.display = v === "entrada" ? "" : "none"; break; }
       case "delLanc": { if (!el.dataset.ok) { el.dataset.ok = 1; el.textContent = "Confirmar exclusão"; break; } const l = allLancs().find(x => x.id === v); if (l.shared) await delShared(l.sid); else await delItem(l.id); fechar(); toast("Excluído"); break; }
       case "novoCartao": modalCartao(null); break;
       case "editCartao": modalCartao(cardById(v)); break;
@@ -1395,6 +1434,9 @@ document.addEventListener("click", async e => {
       case "novaFixa": modalFixa(null); break;
       case "editFixa": modalFixa(S.items.find(i => i.id === v)); break;
       case "delFixa": { if (!el.dataset.ok) { el.dataset.ok = 1; el.textContent = "Confirmar exclusão"; break; } await delItem(v); fechar(); break; }
+      case "recEnt": { const l = S.items.find(i => i.id === v); if (!l) break; const rc = { ...(l.recebidos || {}) }; if (rc[el.dataset.k]) delete rc[el.dataset.k]; else rc[el.dataset.k] = true; await saveItem({ ...l, recebidos: rc }); break; }
+      case "ftLimpar": { const ft = { ...(S.cfg.ft || {}) }; delete ft[v + "_" + el.dataset.k]; await saveCfg({ ft }); fechar(); toast("Agora vale o total das compras"); break; }
+      case "faturaManual": modalFaturaManual(cardById(v)); break;
       case "pagaFixa": { const f = S.items.find(i => i.id === v); const pagos = { ...(f.pagos || {}) }; pagos[S.ym] = !pagos[S.ym]; await saveItem({ ...f, pagos }); break; }
       case "novaMeta": modalMeta(null); break;
       case "editMeta": modalMeta(S.items.find(i => i.id === v)); break;
