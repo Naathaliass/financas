@@ -391,6 +391,8 @@ async function salvarLanc(l, prev) {
       data: l.data, forma: l.forma, cartaoId: l.forma === "cartao" ? l.cartaoId : "", pagador: l.pagador || "eu", apelido: l.apelido || "", obs: l.obs || "", origem: l.origem || "manual", importKey: l.importKey || "" };
     if (l.mesRef) obj.mesRef = l.mesRef;
     const rec = l.recebidos || (prev && prev.recebidos); if (rec && l.tipo === "entrada") obj.recebidos = rec;
+    const lb = "lemb" in l ? l.lemb : prev && prev.lemb; if (lb && l.tipo === "entrada") obj.lemb = lb;
+    const hr = l.hora || (prev && prev.hora); if (hr && l.tipo === "entrada") obj.hora = hr;
     if (l.importId) { obj.importId = l.importId; obj.importNome = l.importNome || ""; }
     if (prev && !prev.shared) obj.id = prev.id;
     await saveItem(obj);
@@ -459,6 +461,7 @@ onAuthStateChanged(auth, async user => {
   S.user = user; S.perfil = perfil; S.loaded = { cfg: false, items: false, shared: false };
   $("#app").innerHTML = `<div class="login"><div class="card"><b>Abrindo seu sistema…</b></div></div>`;
   try { await garantirPerfil(); } catch (e) { telaLogin("Erro ao abrir: " + (e.code || e.message) + ". Confira as regras do Firestore."); return; }
+  carregarGIS().catch(() => {});
   S.unsub.push(onSnapshot(doc(db, "users", user.uid), s => { S.cfg = s.data() || {}; S.loaded.cfg = true; aplicarCor(); render(); }));
   S.unsub.push(onSnapshot(collection(db, "users", user.uid, "items"), s => { S.items = s.docs.map(d => ({ id: d.id, ...d.data() })); S.loaded.items = true; render(); }));
   S.unsub.push(onSnapshot(collection(db, "shared"), s => { S.shared = s.docs.map(d => ({ id: d.id, ...d.data() })); S.loaded.shared = true; render(); },
@@ -484,6 +487,8 @@ function render() {
   h += `<button class="fab" data-act="novoLanc" aria-label="Novo lançamento">+</button>`;
   $("#app").innerHTML = h;
   if (keepId) { const el = document.getElementById(keepId); if (el) { el.focus(); try { el.setSelectionRange(selS, selS); } catch (e) {} } }
+  const fp = $("#fLembPad"); if (fp) { lembMontar(fp); fp.onsubmit = async e => { e.preventDefault(); const r = lembLer(fp); await saveCfg({ lembPadrao: r.lemb || [], horaPadrao: r.hora }); toast("Padrão salvo"); }; }
+  agendaVerificar();
 }
 const mnav = () => `<div class="mnav"><button data-act="mes" data-v="-1" aria-label="Mês anterior">‹</button><span>${mLabel(S.ym)}</span><button data-act="mes" data-v="1" aria-label="Próximo mês">›</button></div>`;
 const stat = (l, v, s, c) => `<div class="stat"><div class="lbl">${l}</div><div class="val ${c || ""}">${v}</div><div class="sub">${s || "&nbsp;"}</div></div>`;
@@ -491,9 +496,10 @@ const vazio = (t, d) => `<div class="empty"><b>${t}</b>${d || ""}</div>`;
 const barras = (arr, max, act) => `<div class="bars">${arr.map(([n, v]) => `<div class="br" ${act ? `data-act="${act}" data-v="${esc(n)}"` : ""}><span title="${esc(n)}">${esc(n)}</span><div class="track"><div class="fill" style="width:${max ? Math.max(2, v / max * 100) : 0}%"></div></div><b>${brl(v)}</b></div>`).join("")}</div>`;
 
 /* ---------- Início ---------- */
+function avisoAgenda() { return agendaOn() && S.agendaPend ? `<div class="card" style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><div style="flex:1;min-width:180px"><b>📅 Agenda desatualizada</b><div class="sub">Há lembretes para criar, mudar ou apagar no Google Agenda.</div></div><button class="btn p s" data-act="agendaSinc">Atualizar agenda</button></div>` : ""; }
 function vInicio() {
   const K = S.ym; const r = resumoMes(K);
-  let h = `<div class="bar">${mnav()}</div>`;
+  let h = avisoAgenda() + `<div class="bar">${mnav()}</div>`;
   h += `<div class="stats">${stat("Entradas", brl(r.entradas), mCurto(K), "green")}${stat("Meus gastos", brl(r.gastos), "fixas + cartões + outros", "red")}
     ${stat("Saldo do mês", brl(r.saldo), r.saldo >= 0 ? "sobrou" : "faltou", r.saldo >= 0 ? "brand" : "red")}${stat("Média de entradas", brl(mediaEntradas()), "por mês desde " + mCurto(INICIO))}</div>`;
   // contas do mês
@@ -773,12 +779,174 @@ function vAjustes() {
   h += `<div class="sec">Categorias extras</div><div class="list">${(S.cfg.catsExtra || []).map((c, i) => `<div class="row"><div class="main"><div class="t">${esc(c.nome)}</div><div class="m">${c.tipo === "entrada" ? "entrada" : "gasto"}</div></div><button class="btn d s" data-act="delCat" data-v="${i}">Remover</button></div>`).join("")}
     <div class="row"><input id="novaCat" placeholder="Nova categoria" style="flex:1;border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--surface)"><select id="novaCatTipo" style="border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--surface)"><option value="despesa">Gasto</option><option value="entrada">Entrada</option></select><button class="btn p s" data-act="addCat">Adicionar</button></div></div>`;
   h += `<div class="sec">Lembretes <button class="btn g s" data-act="novoLembrete">+ Novo</button></div><div class="list">${lembretes().map(l => `<div class="row click" data-act="editLembrete" data-v="${l.id}"><div class="main"><div class="t">${esc(l.texto)}</div><div class="m">${dBR(l.data)}${l.anual ? " · todo ano" : ""}</div></div></div>`).join("") || "<div class='row'><span class='sub'>Nenhum lembrete.</span></div>"}</div>`;
+  h += blocoAgendaAjustes();
   h += `<div class="sec">Seu nome nos extratos</div><div class="card"><p class="note" style="margin:0 0 8px">Transferências entre contas suas, com esse nome na descrição do extrato, não contam como gasto nem como entrada.</p><div class="bar" style="margin:0"><input id="meuNome" value="${esc(meuNome())}" style="flex:1;min-width:200px;border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--surface)"><button class="btn p s" data-act="salvarNome">Salvar</button></div></div>`;
   h += `<div class="sec">Regras de categoria aprendidas na importação</div><div class="card"><span class="sub">${Object.keys(S.cfg.regras || {}).length} regra(s). Quando você muda a categoria de uma compra importada, o sistema lembra na próxima vez.</span> ${Object.keys(S.cfg.regras || {}).length ? `<button class="btn g s" data-act="limparRegras">Apagar regras</button>` : ""}</div>`;
   h += `<div class="sec">Seus dados</div><div class="bar" style="margin-top:0"><button class="btn g" data-act="backup">Baixar cópia de segurança</button><button class="btn d" data-act="sair">Sair</button></div>
     <p class="note">Conectada como ${esc(S.user.email)}.</p>`;
   return h;
 }
+
+/* ================= LEMBRETES NO GOOGLE AGENDA ================= */
+const GCLIENT = "148048095399-ij9lhl5km7fmf1obrucj6p441h9nvr90.apps.googleusercontent.com";
+const GSCOPE = "https://www.googleapis.com/auth/calendar.events";
+const UNID = { m: ["minuto", "minutos", 1], h: ["hora", "horas", 60], d: ["dia", "dias", 1440], s: ["semana", "semanas", 10080] };
+const LEMB_PADRAO = [{ n: 2, u: "d" }, { n: 1, u: "d" }, { n: 4, u: "h" }];
+const lembPadrao = () => Array.isArray(S.cfg?.lembPadrao) ? S.cfg.lembPadrao : LEMB_PADRAO;
+const horaPadrao = () => S.cfg?.horaPadrao || "12:00";
+const lembDe = x => Array.isArray(x && x.lemb) ? x.lemb : lembPadrao();
+const horaDe = x => (x && x.hora) || horaPadrao();
+const lembTxt = arr => arr.length ? arr.map(r => r.n + " " + UNID[r.u][+r.n === 1 ? 0 : 1] + " antes").join(", ") : "sem lembrete";
+const agendaOn = () => !!S.cfg?.gcalOn;
+
+// editor de lembretes usado dentro dos formulários
+function lembEditor(item, rotulo, fixo) {
+  const proprio = fixo || Array.isArray(item && item.lemb);
+  const arr = proprio ? item.lemb : lembPadrao();
+  return `<div class="f lembBox" data-lemb='${esc(JSON.stringify(arr))}' data-proprio="${proprio ? 1 : 0}"><label>${rotulo || "Lembretes no Google Agenda"}</label>
+    <div class="f2" style="margin-bottom:6px"><div class="f" style="margin:0"><label style="font-weight:500">Horário</label><input type="time" name="lembHora" value="${esc(horaDe(item))}"></div>
+    <div class="f" style="margin:0;${fixo ? "display:none" : ""}"><label style="font-weight:500">Lembretes</label><select name="lembModo"><option value="padrao">Usar o padrão</option><option value="proprio" ${proprio ? "selected" : ""}>Personalizar</option></select></div></div>
+    <div class="lembRows"></div></div>`;
+}
+function lembMontar(root) {
+  const box = root.querySelector(".lembBox"); if (!box) return;
+  let arr = JSON.parse(box.dataset.lemb || "[]"); const modo = box.querySelector("[name=lembModo]"); const rows = box.querySelector(".lembRows");
+  const desenha = () => {
+    const ed = modo.value === "proprio"; const lista = ed ? arr : lembPadrao();
+    rows.innerHTML = (lista.length ? lista.map((r, i) => `<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">${ed
+      ? `<input type="number" min="1" max="99" value="${r.n}" data-li="${i}" data-k="n" style="width:70px;border:1px solid var(--border);border-radius:10px;padding:8px;background:var(--surface)">
+         <select data-li="${i}" data-k="u" style="flex:1;border:1px solid var(--border);border-radius:10px;padding:8px;background:var(--surface)">${Object.entries(UNID).map(([k, v]) => `<option value="${k}" ${r.u === k ? "selected" : ""}>${v[1]} antes</option>`).join("")}</select>
+         <button type="button" class="btn d s" data-lrem="${i}" aria-label="Remover lembrete">✕</button>`
+      : `<span class="sub">🔔 ${r.n} ${UNID[r.u][+r.n === 1 ? 0 : 1]} antes</span>`}</div>`).join("") : `<div class="sub" style="margin-bottom:6px">Sem lembrete: não vai para a agenda.</div>`)
+      + (ed && arr.length < 5 ? `<button type="button" class="btn g s" data-ladd="1">+ Lembrete</button>` : "")
+      + (ed && arr.length >= 5 ? `<div class="sub">Máximo de 5 lembretes por conta (limite do Google Agenda).</div>` : "");
+  };
+  modo.onchange = () => { if (modo.value === "proprio" && box.dataset.proprio !== "1") { arr = lembPadrao().map(r => ({ ...r })); box.dataset.proprio = "1"; } desenha(); };
+  rows.addEventListener("input", e => { const t = e.target; if (t.dataset.li == null) return; const r = arr[+t.dataset.li]; if (t.dataset.k === "n") r.n = Math.max(1, Math.min(99, parseInt(t.value) || 1)); else r.u = t.value; });
+  rows.addEventListener("change", e => { const t = e.target; if (t.dataset.k === "u") arr[+t.dataset.li].u = t.value; });
+  rows.addEventListener("click", e => { const t = e.target.closest("button"); if (!t) return; e.preventDefault(); e.stopPropagation();
+    if (t.dataset.ladd) arr.push({ n: 1, u: "d" }); else if (t.dataset.lrem != null) arr.splice(+t.dataset.lrem, 1); desenha(); });
+  box._ler = () => ({ hora: box.querySelector("[name=lembHora]").value || horaPadrao(), lemb: modo.value === "proprio" ? arr.map(r => ({ n: +r.n, u: r.u })) : null });
+  desenha();
+}
+// devolve {hora, lemb} do formulário; lemb null = usar o padrão
+function lembLer(root) { const box = root.querySelector(".lembBox"); return box && box._ler ? box._ler() : null; }
+function lembAplicar(obj, root, prev) { const r = lembLer(root); if (!r) { if (prev && prev.lemb) obj.lemb = prev.lemb; if (prev && prev.hora) obj.hora = prev.hora; return obj; } obj.hora = r.hora; if (r.lemb) obj.lemb = r.lemb; else delete obj.lemb; return obj; }
+
+// ---------- token do Google ----------
+let GTOK = null; try { GTOK = JSON.parse(localStorage.getItem("gtok") || "null"); } catch (e) {}
+const tokenOk = () => GTOK && GTOK.exp > Date.now() + 60000 && GTOK.email === S.user?.email;
+function carregarGIS() {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  return new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.onload = res; s.onerror = () => rej(new Error("Não foi possível carregar o login do Google")); document.head.appendChild(s); });
+}
+let TCLIENT = null;
+async function pedirToken() {
+  await carregarGIS();
+  return new Promise((res, rej) => {
+    TCLIENT = google.accounts.oauth2.initTokenClient({ client_id: GCLIENT, scope: GSCOPE, hint: S.user.email, prompt: "",
+      callback: r => { if (r.error) { rej(new Error(r.error)); return; }
+        if (!google.accounts.oauth2.hasGrantedAllScopes(r, GSCOPE)) { rej(new Error("A permissão da agenda não foi marcada")); return; }
+        GTOK = { t: r.access_token, exp: Date.now() + (+r.expires_in || 3600) * 1000, email: S.user.email }; try { localStorage.setItem("gtok", JSON.stringify(GTOK)); } catch (e) {} res(GTOK.t); },
+      error_callback: e => rej(new Error(e && e.type === "popup_closed" ? "A janela do Google foi fechada" : e && e.type === "popup_failed_to_open" ? "O navegador bloqueou a janela do Google. Permita pop-ups e tente de novo." : "Não foi possível conectar")) });
+    TCLIENT.requestAccessToken();
+  });
+}
+async function gapi(method, path, body, query) {
+  const u = new URL("https://www.googleapis.com/calendar/v3/calendars/primary/events" + (path || ""));
+  if (query) for (const [k, v] of Object.entries(query)) [].concat(v).forEach(x => u.searchParams.append(k, x));
+  const r = await fetch(u, { method, headers: { Authorization: "Bearer " + GTOK.t, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { GTOK = null; try { localStorage.removeItem("gtok"); } catch (e) {} throw new Error("token"); }
+  if (r.status === 404 || r.status === 410) return null;
+  if (!r.ok) throw new Error("Agenda respondeu " + r.status);
+  return r.status === 204 ? null : r.json();
+}
+
+// ---------- o que deve estar na agenda ----------
+const MESES_AGENDA = 3;
+function eventosDesejados() {
+  const out = []; const agora = Date.now(); const K0 = keyOf(hoje());
+  const add = (key, data, hora, titulo, valor, lemb, desc) => {
+    if (!lemb.length) return;
+    const ini = new Date(data + "T" + hora + ":00-03:00"); if (isNaN(ini) || ini.getTime() <= agora) return;
+    const mins = lemb.map(r => Math.min(40320, r.n * UNID[r.u][2])).filter(m => ini.getTime() - m * 60000 > agora - 60000);
+    if (!mins.length && ini.getTime() - agora > 0) mins.push(0);
+    const ev = { key, data, hora, titulo: titulo + " · " + brlR(valor), mins: [...new Set(mins)].sort((a, b) => a - b).slice(0, 5), desc };
+    ev.h = hashStr(JSON.stringify([ev.data, ev.hora, ev.titulo, ev.mins, ev.desc])); out.push(ev);
+  };
+  const diaDe = (K, d) => K + "-" + pad(Math.min(+d || 1, +new Date(+K.slice(0, 4), +K.slice(5, 7), 0).getDate()));
+  for (let i = 0; i < MESES_AGENDA; i++) {
+    const K = addM(K0, i);
+    for (const x of fixasMes(K)) { if (x.pago || x.f.forma === "cartao" || ((x.f.forma === "debito_auto" || x.f.forma === "pix_prog") && !Array.isArray(x.f.lemb))) continue;
+      add("fx_" + x.f.id + "_" + K, x.data, horaDe(x.f), "Pagar: " + x.f.descricao, x.valor, lembDe(x.f), "Conta fixa · " + formaNome(x.f.forma)); }
+    for (const c of cartoes()) { const f = fatura(c, K); if (f.total <= 0.004 || faturaPaga(c, K)) continue;
+      add("ft_" + c.id + "_" + K, diaDe(K, c.vence), horaDe(c), "Pagar fatura " + c.nome, f.total, lembDe(c), "Fatura de " + mLabel(K)); }
+    if (controlaRec()) for (const o of OCC) { if (o.key !== K || o.l.tipo !== "entrada" || o.l.ro || entRecebida(o) || !o.l.data) continue;
+      const data = o.n > 1 ? diaDe(K, o.l.data.slice(8, 10)) : o.l.data;
+      add("en_" + o.l.id + "_" + K, data, horaDe(o.l), "Receber: " + (o.l.apelido || o.l.descricao), o.valor, lembDe(o.l), "Entrada a receber · " + o.l.categoria); }
+  }
+  for (const l of lembretesProximos()) add("lb_" + l.id + "_" + l.quando, l.quando, horaDe(l), "Lembrete: " + l.texto, 0, lembDe(l), "Lembrete do sistema");
+  for (const e of out) if (e.key.startsWith("lb_")) { e.titulo = e.titulo.replace(/ · R\$ 0,00$/, ""); e.h = hashStr(JSON.stringify([e.data, e.hora, e.titulo, e.mins, e.desc])); }
+  return out;
+}
+function hashStr(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+const assinaturaAgenda = () => hashStr(eventosDesejados().map(e => e.key + ":" + e.h).sort().join("|"));
+function corpoEvento(e) {
+  const ini = new Date(e.data + "T" + e.hora + ":00-03:00"); const fim = new Date(ini.getTime() + 30 * 60000);
+  return { summary: e.titulo, description: e.desc + "\n\nCriado pelo sistema Minhas Finanças: https://naathaliass.github.io/financas/",
+    start: { dateTime: ini.toISOString(), timeZone: "America/Sao_Paulo" }, end: { dateTime: fim.toISOString(), timeZone: "America/Sao_Paulo" },
+    reminders: { useDefault: false, overrides: e.mins.map(m => ({ method: "popup", minutes: m })) },
+    extendedProperties: { private: { finApp: "1", finKey: e.key, finH: e.h, finU: S.perfil } } };
+}
+async function listarNossos() {
+  const out = []; let pageToken = "";
+  do { const r = await gapi("GET", "", null, { privateExtendedProperty: ["finApp=1", "finU=" + S.perfil], timeMin: new Date(Date.now() - 86400000).toISOString(), maxResults: 250, singleEvents: "true", showDeleted: "false", ...(pageToken ? { pageToken } : {}) });
+    out.push(...(r.items || [])); pageToken = r.nextPageToken || ""; } while (pageToken);
+  return out;
+}
+let SINC = false;
+async function sincronizarAgenda(interativo, limparTudo) {
+  if (SINC) return; SINC = true; S.agendaStatus = "Atualizando a agenda…"; if (S.tab === "ajustes" || S.tab === "inicio") render();
+  try {
+    if (!tokenOk()) { if (!interativo) throw new Error("token"); await pedirToken(); }
+    const desejados = limparTudo ? [] : eventosDesejados(); const porKey = new Map(desejados.map(e => [e.key, e]));
+    const existentes = await listarNossos(); const vistos = new Set(); let cri = 0, alt = 0, apa = 0;
+    for (const ev of existentes) {
+      const k = ev.extendedProperties?.private?.finKey; const d = k && porKey.get(k);
+      if (!d || vistos.has(k)) { await gapi("DELETE", "/" + ev.id); apa++; continue; }
+      vistos.add(k); if (ev.extendedProperties.private.finH !== d.h) { await gapi("PUT", "/" + ev.id, corpoEvento(d)); alt++; }
+    }
+    for (const d of desejados) if (!vistos.has(d.key)) { await gapi("POST", "", corpoEvento(d)); cri++; }
+    try { localStorage.setItem("gsig_" + S.perfil, limparTudo ? "" : assinaturaAgenda()); } catch (e) {}
+    S.agendaPend = false; S.agendaStatus = "Agenda atualizada às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + (cri + alt + apa ? ` (${cri} novo(s), ${alt} alterado(s), ${apa} removido(s))` : "");
+    if (interativo) toast(limparTudo ? "Lembretes removidos da agenda" : "Agenda atualizada");
+  } catch (e) {
+    if (e.message === "token") { S.agendaPend = true; S.agendaStatus = ""; }
+    else { S.agendaStatus = "Não foi possível atualizar: " + e.message; if (interativo) toast(e.message); }
+  } finally { SINC = false; render(); }
+}
+// chamada depois de cada render: atualiza sozinha quando o acesso ainda vale, senão mostra o aviso
+let AG_T = null;
+function agendaVerificar() {
+  if (!agendaOn() || !S.user) return; clearTimeout(AG_T);
+  AG_T = setTimeout(() => {
+    let sig = ""; try { sig = assinaturaAgenda(); } catch (e) { return; }
+    let ult = null; try { ult = localStorage.getItem("gsig_" + S.perfil); } catch (e) {}
+    if (sig === ult) { if (S.agendaPend) { S.agendaPend = false; render(); } return; }
+    if (tokenOk()) sincronizarAgenda(false); else if (!S.agendaPend) { S.agendaPend = true; render(); }
+  }, 1500);
+}
+function blocoAgendaAjustes() {
+  const on = agendaOn();
+  let h = `<div class="sec">Lembretes no Google Agenda</div><div class="card">`;
+  if (!on) return h + `<p class="note" style="margin:0 0 10px">As contas a pagar, as faturas${controlaRec() ? ", as entradas a receber" : ""} e os seus lembretes viram eventos no seu Google Agenda, com os avisos que você escolher. No iPhone, as notificações chegam pelo app Google Agenda.</p><button class="btn p" data-act="agendaLigar">Conectar o Google Agenda</button></div>`;
+  h += `<p class="note" style="margin:0 0 10px">Conectado como ${esc(S.user.email)}. Aparecem os próximos ${MESES_AGENDA} meses. Pix programado e débito automático só entram se você personalizar os lembretes da conta. Conta paga ou entrada recebida sai da agenda na próxima atualização.</p>
+    <form id="fLembPad">${lembEditor({ lemb: lembPadrao(), hora: horaPadrao() }, "Padrão para as contas", true)}<div class="bar" style="margin:6px 0 0"><button class="btn p s">Salvar padrão</button></div></form>
+    <div class="bar" style="margin-top:12px"><button class="btn g" data-act="agendaSinc">Atualizar agenda agora</button><button class="btn d" data-act="agendaDesligar">Desconectar e apagar lembretes</button></div>
+    ${S.agendaStatus ? `<p class="note" style="margin:8px 0 0">${esc(S.agendaStatus)}</p>` : ""}</div>`;
+  return h;
+}
+async function cfgDireto(patch) { S.cfg = { ...S.cfg, ...patch }; await setDoc(doc(db, "users", S.user.uid), patch, { merge: true }); }
 
 /* ================= MODAIS ================= */
 function abrir(html) { $("#modal").innerHTML = `<div class="ov" data-act="fecharFora"><div class="dlg" role="dialog" aria-modal="true">${html}</div></div>`; const f = $("#modal input:not([type=hidden]):not([type=checkbox]),#modal select"); if (f && window.innerWidth > 700) f.focus(); }
@@ -803,6 +971,7 @@ function modalLanc(l, opts = {}) {
   <div class="f2"><div class="f"><label>Valor (R$)</label><input name="valor" inputmode="decimal" required value="${valorTot === "" ? "" : String(valorTot).replace(".", ",")}"></div>
   <div class="f"><label>Data</label><input type="date" name="data" required value="${esc(l.data)}"></div></div>
   ${controlaRec() ? `<div class="f" id="lRecBox" style="${l.tipo === "entrada" && !(+l.parcelas > 1) ? "" : "display:none"}"><label>Já recebi?</label><select name="recebi"><option value="n">Não, ainda vou receber</option><option value="s" ${l.recebidos && l.recebidos[keyOf(l.data)] ? "selected" : ""}>Sim, o dinheiro já caiu</option></select></div>` : ""}
+  ${agendaOn() && controlaRec() ? `<div id="lLembBox" style="${l.tipo === "entrada" ? "" : "display:none"}">${lembEditor(l, "Lembretes do recebimento")}</div>` : ""}
   <div class="f"><label>Categoria</label><select name="categoria" id="lCat">${opcoesCat(l.tipo, l.categoria || (l.tipo === "entrada" ? "Honorários" : "Outros gastos"))}</select></div>
   <div class="f2"><div class="f"><label>Como foi pago</label><select name="forma" id="lForma">${["pix", "debito", "boleto", "dinheiro", "cartao", "outro"].map(f => `<option value="${f}" ${l.forma === f ? "selected" : ""}>${formaNome(f)}${f === "cartao" ? " de crédito" : ""}</option>`).join("")}</select></div>
   <div class="f" id="lCardBox" style="${l.forma === "cartao" ? "" : "display:none"}"><label>Cartão</label><select name="cartaoId">${optsCartao(l.cartaoId)}</select></div></div>
@@ -817,7 +986,7 @@ function modalLanc(l, opts = {}) {
   <div class="f"><label>Observação</label><input name="obs" value="${esc(l.obs || "")}"></div>
   <div class="acts">${!novo ? `<button type="button" class="btn d left" data-act="delLanc" data-v="${esc(l.id)}">Excluir</button>` : ""}<button type="button" class="btn g" data-act="fechar">Cancelar</button><button class="btn p">Salvar</button></div>
   </form>`);
-  const F = $("#fLanc");
+  const F = $("#fLanc"); lembMontar(F);
   F.forma.onchange = () => { $("#lCardBox").style.display = F.forma.value === "cartao" ? "" : "none"; };
   F.parcelado.onchange = () => { const s = F.parcelado.value === "s"; $("#lParcBox").style.display = s ? "" : "none"; $("#lParcModo").style.display = s ? "" : "none"; };
   if (F.dividir) {
@@ -834,6 +1003,7 @@ function modalLanc(l, opts = {}) {
       cartaoId: F.forma.value === "cartao" ? F.cartaoId.value : "", parcelas: n, valorParcela: r2(modo === "total" && n > 1 ? v / n : v),
       pagador: tipo === "despesa" ? F.pagador.value : "eu", apelido: F.apelido.value.trim(), obs: F.obs.value.trim(), origem: novo ? (opts.origem || "manual") : l.origem, importKey: l.importKey || "" };
     if (F.recebi && tipo === "entrada" && n <= 1) { const rc = { ...(l.recebidos || {}) }; delete rc[keyOf(l.data || "")]; if (F.recebi.value === "s") rc[keyOf(obj.data)] = true; obj.recebidos = rc; }
+    if (tipo === "entrada") { lembAplicar(obj, F, l); if (!obj.lemb) obj.lemb = null; }
     if (F.dividir && obj.pagador === "eu" && F.dividir.value === "s") obj.parteLink = Math.min(100, Math.max(1, parseInt(F.pct.value) || 50));
     if (obj.forma === "cartao" && !obj.cartaoId) { toast("Cadastre um cartão primeiro"); return; }
     if (novo && S.perfil === "nathalia" && obj.tipo === "despesa" && cardById(obj.cartaoId)?.vinculado && !F.dataset.dupOk) {
@@ -858,10 +1028,11 @@ function modalCartao(c) {
     <div class="f"><label>Nome do cartão</label><input name="nome" required value="${esc(c.nome)}" placeholder="Ex.: Nubank"></div>
     <div class="f2"><div class="f"><label>Dia do fechamento</label><input name="fecha" inputmode="numeric" required value="${esc(c.fecha)}"></div><div class="f"><label>Dia do vencimento</label><input name="vence" inputmode="numeric" required value="${esc(c.vence)}"></div></div>
     ${S.perfil === "nathalia" ? `<div class="f"><label>Este é o cartão da Roseli?</label><select name="vinculado"><option value="n">Não</option><option value="s" ${c.vinculado ? "selected" : ""}>Sim: as compras vêm do sistema dela</option></select></div>` : `<div class="f"><label>A Nathalia usa este cartão?</label><select name="usadoNat"><option value="n">Não</option><option value="s" ${c.usadoNat ? "selected" : ""}>Sim: as compras que ela lançar aparecem aqui</option></select></div>`}
+    ${agendaOn() ? lembEditor(c, "Lembretes da fatura") : ""}
     <div class="acts">${!novo ? `<button type="button" class="btn d left" data-act="delCartao" data-v="${c.id}">Excluir</button>` : ""}<button type="button" class="btn g" data-act="fechar">Cancelar</button><button class="btn p">Salvar</button></div></form>`);
-  $("#fCard").onsubmit = async e => { e.preventDefault(); const F = e.target;
+  lembMontar($("#fCard")); $("#fCard").onsubmit = async e => { e.preventDefault(); const F = e.target;
     const fe = parseInt(F.fecha.value), ve = parseInt(F.vence.value); if (!(fe >= 1 && fe <= 31 && ve >= 1 && ve <= 31)) { toast("Dias entre 1 e 31"); return; }
-    await saveItem({ ...(novo ? {} : { id: c.id }), kind: "cartao", nome: F.nome.value.trim(), fecha: fe, vence: ve, vinculado: F.vinculado ? F.vinculado.value === "s" : false, usadoNat: F.usadoNat ? F.usadoNat.value === "s" : false }); fechar(); toast("Cartão salvo"); };
+    await saveItem(lembAplicar({ ...(novo ? {} : { id: c.id }), kind: "cartao", nome: F.nome.value.trim(), fecha: fe, vence: ve, vinculado: F.vinculado ? F.vinculado.value === "s" : false, usadoNat: F.usadoNat ? F.usadoNat.value === "s" : false }, F, c)); fechar(); toast("Cartão salvo"); };
 }
 function modalFixa(f) {
   const novo = !f; f = f || { descricao: "", valor: "", dia: "", categoria: "Outros gastos", forma: "pix", cartaoId: "", inicio: S.ym, ativo: true, pagos: {} };
@@ -873,11 +1044,12 @@ function modalFixa(f) {
     <div class="f" id="fxCard" style="${f.forma === "cartao" ? "" : "display:none"}"><label>Cartão</label><select name="cartaoId">${optsCartao(f.cartaoId)}</select></div></div>
     <div class="f2"><div class="f"><label>Começa em</label>${selMes("fxIni", f.inicio || INICIO).replace('<select ', '<select name="inicio" ')}</div>
     <div class="f"><label>Situação</label><select name="ativo"><option value="s">Ativa</option><option value="n" ${f.ativo === false ? "selected" : ""}>Desativada</option></select></div></div>
+    ${agendaOn() ? lembEditor(f) : ""}
     <div class="acts">${!novo ? `<button type="button" class="btn d left" data-act="delFixa" data-v="${f.id}">Excluir</button>` : ""}<button type="button" class="btn g" data-act="fechar">Cancelar</button><button class="btn p">Salvar</button></div></form>`);
-  const F = $("#fFixa"); F.forma.onchange = () => { $("#fxCard").style.display = F.forma.value === "cartao" ? "" : "none"; };
+  const F = $("#fFixa"); lembMontar(F); F.forma.onchange = () => { $("#fxCard").style.display = F.forma.value === "cartao" ? "" : "none"; };
   F.onsubmit = async e => { e.preventDefault(); const v = parseNum(F.valor.value), d = parseInt(F.dia.value); if (!(v > 0) || !(d >= 1 && d <= 31)) { toast("Confira valor e dia"); return; }
-    await saveItem({ ...(novo ? {} : { id: f.id }), kind: "fixa", descricao: F.descricao.value.trim(), valor: v, dia: d, categoria: F.categoria.value, forma: F.forma.value,
-      cartaoId: F.forma.value === "cartao" ? F.cartaoId.value : "", inicio: F.inicio.value, ativo: F.ativo.value === "s", pagos: f.pagos || {} }); fechar(); toast("Conta fixa salva"); };
+    await saveItem(lembAplicar({ ...(novo ? {} : { id: f.id }), kind: "fixa", descricao: F.descricao.value.trim(), valor: v, dia: d, categoria: F.categoria.value, forma: F.forma.value,
+      cartaoId: F.forma.value === "cartao" ? F.cartaoId.value : "", inicio: F.inicio.value, ativo: F.ativo.value === "s", pagos: f.pagos || {} }, F, f)); fechar(); toast("Conta fixa salva"); };
 }
 function modalMeta(m) {
   const novo = !m; m = m || { nome: "", alvo: "", inicio: keyOf(hoje()) < INICIO ? INICIO : keyOf(hoje()), fim: addM(keyOf(hoje()), 11), onde: "", obs: "", aportes: [] };
@@ -913,9 +1085,10 @@ function modalLembrete(l) {
   const novo = !l; l = l || { texto: "", data: hoje(), anual: false, feito: {} };
   abrir(`<h2>${novo ? "Novo lembrete" : "Editar lembrete"}</h2><form id="fLem"><div class="f"><label>Lembrete</label><input name="texto" required value="${esc(l.texto)}"></div>
     <div class="f2"><div class="f"><label>Data</label><input type="date" name="data" value="${esc(l.data)}"></div><div class="f"><label>Repetir</label><select name="anual"><option value="n">Só uma vez</option><option value="s" ${l.anual ? "selected" : ""}>Todo ano</option></select></div></div>
+    ${agendaOn() ? lembEditor(l) : ""}
     <div class="acts">${!novo ? `<button type="button" class="btn d left" data-act="delLembrete" data-v="${l.id}">Excluir</button>` : ""}<button type="button" class="btn g" data-act="fechar">Cancelar</button><button class="btn p">Salvar</button></div></form>`);
-  $("#fLem").onsubmit = async e => { e.preventDefault(); const F = e.target;
-    await saveItem({ ...(novo ? {} : { id: l.id }), kind: "lembrete", texto: F.texto.value.trim(), data: F.data.value, anual: F.anual.value === "s", feito: l.feito || {} }); fechar(); toast("Lembrete salvo"); };
+  lembMontar($("#fLem")); $("#fLem").onsubmit = async e => { e.preventDefault(); const F = e.target;
+    await saveItem(lembAplicar({ ...(novo ? {} : { id: l.id }), kind: "lembrete", texto: F.texto.value.trim(), data: F.data.value, anual: F.anual.value === "s", feito: l.feito || {} }, F, l)); fechar(); toast("Lembrete salvo"); };
 }
 
 /* ---------- relatório por pessoa (imprimir/PDF e planilha) ---------- */
@@ -1439,7 +1612,7 @@ document.addEventListener("click", async e => {
       case "novoLanc": modalLanc(null, { card: el.dataset.card, tipo: el.dataset.tipo }); break;
       case "abrirFatura": S.cartaoSel = v; S.tab = "cartoes"; window.scrollTo(0, 0); render(); break;
       case "editLanc": { const l = allLancs().find(x => x.id === v); if (l) modalLanc(l); break; }
-      case "lTipo": { const F = $("#fLanc"); F.tipo.value = v; el.parentNode.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === el)); $("#lCat").innerHTML = opcoesCat(v, v === "entrada" ? "Honorários" : "Outros gastos"); $("#lPagBox").style.display = v === "despesa" ? "" : "none"; if ($("#lRecBox")) $("#lRecBox").style.display = v === "entrada" ? "" : "none"; break; }
+      case "lTipo": { const F = $("#fLanc"); F.tipo.value = v; el.parentNode.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === el)); $("#lCat").innerHTML = opcoesCat(v, v === "entrada" ? "Honorários" : "Outros gastos"); $("#lPagBox").style.display = v === "despesa" ? "" : "none"; if ($("#lRecBox")) $("#lRecBox").style.display = v === "entrada" ? "" : "none"; if ($("#lLembBox")) $("#lLembBox").style.display = v === "entrada" ? "" : "none"; break; }
       case "delLanc": { if (!el.dataset.ok) { el.dataset.ok = 1; el.textContent = "Confirmar exclusão"; break; } const l = allLancs().find(x => x.id === v); if (l.shared) await delShared(l.sid); else await delItem(l.id); fechar(); toast("Excluído"); break; }
       case "novoCartao": modalCartao(null); break;
       case "editCartao": modalCartao(cardById(v)); break;
@@ -1458,6 +1631,9 @@ document.addEventListener("click", async e => {
       case "delFixa": { if (!el.dataset.ok) { el.dataset.ok = 1; el.textContent = "Confirmar exclusão"; break; } await delItem(v); fechar(); break; }
       case "recEnt": { const l = S.items.find(i => i.id === v); if (!l) break; const rc = { ...(l.recebidos || {}) }; if (rc[el.dataset.k]) delete rc[el.dataset.k]; else rc[el.dataset.k] = true; await saveItem({ ...l, recebidos: rc }); break; }
       case "ftLimpar": { const ft = { ...(S.cfg.ft || {}) }; delete ft[v + "_" + el.dataset.k]; await saveCfg({ ft }); fechar(); toast("Agora vale o total das compras"); break; }
+      case "agendaSinc": sincronizarAgenda(true); break;
+      case "agendaLigar": await sincronizarAgenda(true); if (tokenOk()) { await cfgDireto({ gcalOn: true }); render(); } break;
+      case "agendaDesligar": await sincronizarAgenda(true, true); if (tokenOk()) { await cfgDireto({ gcalOn: false }); GTOK = null; try { localStorage.removeItem("gtok"); } catch (er) {} render(); } break;
       case "faturaManual": modalFaturaManual(cardById(v)); break;
       case "pagaFixa": { const f = S.items.find(i => i.id === v); const pagos = { ...(f.pagos || {}) }; pagos[S.ym] = !pagos[S.ym]; await saveItem({ ...f, pagos }); break; }
       case "novaMeta": modalMeta(null); break;
